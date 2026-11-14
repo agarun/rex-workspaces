@@ -55,6 +55,8 @@ pub struct App {
     here: Option<String>,
     confirm_close: Option<String>,
     order: Option<Vec<String>>,
+    hosts: Vec<String>,
+    host: Option<String>,
 }
 
 impl App {
@@ -84,7 +86,10 @@ impl App {
             here: None,
             confirm_close: None,
             order: None,
+            hosts: Vec::new(),
+            host: None,
         };
+        app.spawn(Job::Hosts);
 
         match start {
             Start::List => {
@@ -101,7 +106,7 @@ impl App {
     }
 
     fn spawn(&self, job: Job) {
-        worker::spawn(&self.tx, job);
+        worker::spawn(&self.tx, self.host.clone(), job);
     }
 
     fn refresh(&mut self) {
@@ -163,11 +168,18 @@ impl App {
 
     fn handle(&mut self, done: Done) {
         match done {
-            Done::List(result) => {
+            Done::Hosts(hosts) => self.hosts = hosts,
+            Done::List(host, _) if host != self.host => {
+                self.listing = false;
+                self.last_list = None;
+            }
+            Done::List(_, result) => {
                 self.listing = false;
                 match result {
                     Ok(v) => {
-                        cache::store("list.json", &v);
+                        if self.host.is_none() {
+                            cache::store("list.json", &v);
+                        }
                         self.apply_list(&v);
                         self.here = None;
                         if self.order.is_none() {
@@ -228,7 +240,8 @@ impl App {
                         "restart" => "Restarted",
                         _ => "Started",
                     };
-                    self.status = Some((format!("{past} {name}"), false));
+                    let on = self.host.as_ref().map(|h| format!(" on {h}"));
+                    self.status = Some((format!("{past} {name}{}", on.unwrap_or_default()), false));
                     self.refresh();
                 }
                 Err(e) => self.fail(e),
@@ -386,6 +399,11 @@ impl App {
     fn verb(&mut self, verb: &str) {
         let Some(name) = self.selected_name() else {
             return;
+        };
+        let verb = if self.host.is_some() && verb == "open" {
+            "start"
+        } else {
+            verb
         };
         let running = match verb {
             "open" => "Opening",
@@ -619,10 +637,16 @@ impl App {
                 }
             }
             "new" => {
-                let dir = std::env::current_dir()
-                    .map(|d| spec::normalize(&d.to_string_lossy()))
-                    .unwrap_or_default();
+                let dir = match self.host {
+                    Some(_) => self.home.clone(),
+                    None => std::env::current_dir()
+                        .map(|d| spec::normalize(&d.to_string_lossy()))
+                        .unwrap_or_default(),
+                };
                 self.new_workspace(dir);
+            }
+            "capture" if self.host.is_some() => {
+                self.fail("Save as new works only for this pane's host".into())
             }
             "capture" => match std::env::var("REX_SESSION") {
                 Ok(session) if !session.is_empty() => self.capture(session),
@@ -769,6 +793,7 @@ impl App {
             KeyCode::Enter | KeyCode::Char('o') if self.current().is_some() => {
                 self.list_action("open")
             }
+            KeyCode::Char('h') if !self.hosts.is_empty() => self.next_host(),
             KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
             KeyCode::Char(c) => {
                 let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
@@ -780,6 +805,27 @@ impl App {
         if self.button_focus.is_some_and(|i| i >= n) {
             self.button_focus = None;
         }
+    }
+
+    fn next_host(&mut self) {
+        let at = self
+            .host
+            .as_ref()
+            .and_then(|h| self.hosts.iter().position(|x| x == h));
+        self.host = match at {
+            None => self.hosts.first().cloned(),
+            Some(i) => self.hosts.get(i + 1).cloned(),
+        };
+        self.workspaces.clear();
+        self.loaded = false;
+        self.selected = 0;
+        self.status = None;
+        self.busy = None;
+        self.button_focus = None;
+        self.last_list = None;
+        self.here = None;
+        self.confirm_close = None;
+        self.order = None;
     }
 
     fn editor_key(&mut self, k: KeyEvent) {
@@ -943,6 +989,8 @@ impl App {
                     home: &self.home,
                     status,
                     button_focus: self.button_focus,
+                    hosts: &self.hosts,
+                    host: self.host.as_deref(),
                 };
                 list::render(f, inner, view, &mut self.hits, self.hover);
             }

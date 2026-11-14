@@ -105,6 +105,10 @@ each host where you want to use it. The workspaces window lists the workspaces o
 is on: the hotkey hands the window to that host's rex-workspaces. If that host does not have
 rex-workspaces, the pane shows the install command to run there.
 
+When another host in `rex hosts` also has rex-workspaces, the window shows a host row above the buttons.
+Press <kbd>h</kbd> to switch to the next host and manage its workspaces from the same window. On another
+host, **Open** starts the workspace without switching to it, and **Save new** is not available.
+
 To use another host's workspaces from this machine, send the action to that host with `-S`:
 
 ```sh
@@ -159,23 +163,24 @@ rex do workspace_list
 
 ### Keys
 
-| Keys                                                        | List                                              | Edit form                                           |
-| ----------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------------- |
-| <kbd>↑</kbd> <kbd>↓</kbd> or <kbd>j</kbd> <kbd>k</kbd>      | Select a workspace                                | Go to the next or previous field                    |
-| <kbd>Tab</kbd> <kbd>←</kbd> <kbd>→</kbd>                    | Select a button. <kbd>Enter</kbd> pushes it.      | Go to the next field                                |
-| <kbd>/</kbd> or <kbd>f</kbd>                                | Filter by name. <kbd>Esc</kbd> clears the filter. |                                                     |
-| <kbd>Enter</kbd>                                            | Open                                              | Toggle, or go to the next field                     |
-| <kbd>s</kbd> <kbd>x</kbd> <kbd>r</kbd>                      | Start, stop, restart servers                      |                                                     |
-| <kbd>Ctrl</kbd>+<kbd>S</kbd> <kbd>c</kbd>                   | Save & Close, Close                               |                                                     |
-| <kbd>e</kbd> <kbd>n</kbd> <kbd>w</kbd>                      | Edit, New, Save new                               |                                                     |
-| <kbd>←</kbd> <kbd>→</kbd> <kbd>Home</kbd> <kbd>End</kbd>    |                                                   | Move the cursor, or change a choice                 |
-| <kbd>Ctrl</kbd>+<kbd>W</kbd> / <kbd>Ctrl</kbd>+<kbd>U</kbd> |                                                   | Delete a word / clear the field                     |
-| <kbd>Ctrl</kbd>+<kbd>O</kbd>                                |                                                   | Select a folder                                     |
-| <kbd>Ctrl</kbd>+<kbd>D</kbd>                                |                                                   | Duplicate as a new workspace                        |
-| <kbd>Ctrl</kbd>+<kbd>L</kbd>                                |                                                   | Use the running session's layout                    |
-| <kbd>Ctrl</kbd>+<kbd>X</kbd>                                |                                                   | Remove the server, tab, group or pane at the cursor |
-| <kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>Esc</kbd>               |                                                   | Save / cancel                                       |
-| <kbd>q</kbd> or <kbd>Esc</kbd>                              | Close the window                                  |                                                     |
+| Keys                                                        | List                                               | Edit form                                           |
+| ----------------------------------------------------------- | -------------------------------------------------- | --------------------------------------------------- |
+| <kbd>↑</kbd> <kbd>↓</kbd> or <kbd>j</kbd> <kbd>k</kbd>      | Select a workspace                                 | Go to the next or previous field                    |
+| <kbd>Tab</kbd> <kbd>←</kbd> <kbd>→</kbd>                    | Select a button. <kbd>Enter</kbd> pushes it.       | Go to the next field                                |
+| <kbd>/</kbd> or <kbd>f</kbd>                                | Filter by name. <kbd>Esc</kbd> clears the filter.  |                                                     |
+| <kbd>Enter</kbd>                                            | Open                                               | Toggle, or go to the next field                     |
+| <kbd>s</kbd> <kbd>x</kbd> <kbd>r</kbd>                      | Start, stop, restart servers                       |                                                     |
+| <kbd>Ctrl</kbd>+<kbd>S</kbd> <kbd>c</kbd>                   | Save & Close, Close                                |                                                     |
+| <kbd>e</kbd> <kbd>n</kbd> <kbd>w</kbd>                      | Edit, New, Save new                                |                                                     |
+| <kbd>h</kbd>                                                | Switch host, when more than one has rex-workspaces |                                                     |
+| <kbd>←</kbd> <kbd>→</kbd> <kbd>Home</kbd> <kbd>End</kbd>    |                                                    | Move the cursor, or change a choice                 |
+| <kbd>Ctrl</kbd>+<kbd>W</kbd> / <kbd>Ctrl</kbd>+<kbd>U</kbd> |                                                    | Delete a word / clear the field                     |
+| <kbd>Ctrl</kbd>+<kbd>O</kbd>                                |                                                    | Select a folder                                     |
+| <kbd>Ctrl</kbd>+<kbd>D</kbd>                                |                                                    | Duplicate as a new workspace                        |
+| <kbd>Ctrl</kbd>+<kbd>L</kbd>                                |                                                    | Use the running session's layout                    |
+| <kbd>Ctrl</kbd>+<kbd>X</kbd>                                |                                                    | Remove the server, tab, group or pane at the cursor |
+| <kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>Esc</kbd>               |                                                    | Save / cancel                                       |
+| <kbd>q</kbd> or <kbd>Esc</kbd>                              | Close the window                                   |                                                     |
 
 ### Save a session
 

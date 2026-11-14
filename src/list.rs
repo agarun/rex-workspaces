@@ -19,6 +19,8 @@ pub struct View<'a> {
     pub home: &'a str,
     pub status: Option<Line<'static>>,
     pub button_focus: Option<usize>,
+    pub hosts: &'a [String],
+    pub host: Option<&'a str>,
 }
 
 fn servers(ws: &Value) -> &[Value] {
@@ -74,6 +76,22 @@ pub fn matches(name: &str, query: &str) -> bool {
         .flat_map(char::to_lowercase)
         .filter(|c| !c.is_whitespace())
         .all(|q| chars.any(|c| c == q))
+}
+
+fn host_row(hosts: &[String], host: Option<&str>) -> Line<'static> {
+    let p = palette();
+    let mut spans = vec![Span::styled("Host  ", muted())];
+    for label in std::iter::once("local").chain(hosts.iter().map(String::as_str)) {
+        let current = host.unwrap_or("local") == label;
+        let style = if current {
+            bold().fg(p.accent)
+        } else {
+            muted()
+        };
+        spans.push(Span::styled(format!("{label}  "), style));
+    }
+    spans.push(Span::styled(" h switches", faint()));
+    Line::from(spans)
 }
 
 pub fn buttons(selected: Option<&Value>) -> Vec<(&'static str, Button)> {
@@ -256,7 +274,15 @@ pub fn render(f: &mut Frame, area: Rect, view: View, hits: &mut Hits, hover: Opt
         .filter(|_| view.visible.contains(&view.selected));
     let any = !view.workspaces.is_empty();
     let actions = buttons(current);
+    let host_height = if view.hosts.is_empty() { 0 } else { 2 };
+    let draw_hosts = |f: &mut Frame, y: u16| {
+        if host_height > 0 {
+            let row = host_row(view.hosts, view.host);
+            line(f, Rect::new(area.x, y, area.width, 1), 0, row);
+        }
+    };
     if view.loaded && !any {
+        draw_hosts(f, (area.y + area.height).saturating_sub(BUTTON_HEIGHT + 2));
         first_workspace(f, area, hits, hover);
         return;
     }
@@ -277,7 +303,7 @@ pub fn render(f: &mut Frame, area: Rect, view: View, hits: &mut Hits, hover: Opt
         line(f, area, 0, Line::from(spans));
         top += 2;
     }
-    let room = (area.y + area.height).saturating_sub(top + bar_height + 4);
+    let room = (area.y + area.height).saturating_sub(top + bar_height + host_height + 4);
     if view.loaded && cards.is_empty() {
         let rect = Rect::new(area.x, top, area.width, 1);
         line(f, rect, 0, Line::styled("No workspaces match", muted()));
@@ -316,8 +342,9 @@ pub fn render(f: &mut Frame, area: Rect, view: View, hits: &mut Hits, hover: Opt
         let rect = Rect::new(area.x, extras_y, area.width, 1);
         extras_line(f, rect, any, hits, hover);
     }
+    draw_hosts(f, extras_y.saturating_sub(2));
     if let Some(status) = view.status {
-        let rect = Rect::new(area.x, extras_y.saturating_sub(2), area.width, 1);
+        let rect = Rect::new(area.x, extras_y.saturating_sub(2 + host_height), area.width, 1);
         line(f, rect, 0, status);
     }
 }
@@ -415,6 +442,16 @@ mod tests {
         );
         assert_eq!(shown_worktree(&json!({ "worktree": "main" })), None);
         assert_eq!(shown_worktree(&json!({})), None);
+    }
+
+    #[test]
+    fn host_row_marks_the_current_host() {
+        let hosts = ["desktop".to_string()];
+        let row = host_row(&hosts, Some("desktop"));
+        let text: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text, "Host  local  desktop   h switches");
+        assert_eq!(row.spans[2].style, bold().fg(palette().accent));
+        assert_eq!(row.spans[1].style, muted());
     }
 
     #[test]

@@ -1,8 +1,9 @@
 local path = require("rex-workspaces.lib.path")
+local platform = require("rex-workspaces.lib.platform")
 
 local M = {}
 
-M.DEFAULT_KEY = "cmd+o"
+M.DEFAULT_KEY = platform.windows and "ctrl+o" or "cmd+o"
 
 local KNOWN = { files = true, folders = true, keys = true, palette = true, ui = true }
 

@@ -1,3 +1,5 @@
+local path = require("rex-workspaces.lib.path")
+
 local M = {}
 
 M.POLL = 0.25
@@ -15,6 +17,8 @@ local SHELLS = {
   elvish = true,
   xonsh = true,
   pwsh = true,
+  powershell = true,
+  cmd = true,
   login = true,
 }
 
@@ -47,7 +51,7 @@ local function busy(p, depth)
   if depth then
     return depth > 1
   end
-  local name = (p.foreground.name or ""):gsub("^%-", "")
+  local name = (p.foreground.name or ""):gsub("^%-", ""):lower():gsub("%.exe$", "")
   return not SHELLS[name]
 end
 
@@ -97,7 +101,7 @@ function M.cwd(api, sid, block_id)
     return nil
   end
   local shell = depth and chain[depth] or p.foreground
-  return shell.cwd or p.foreground.cwd
+  return path.normalize(shell.cwd or p.foreground.cwd)
 end
 
 return M

@@ -5,6 +5,7 @@ local pause = require("rex-workspaces.lib.pause")
 local layout = require("rex-workspaces.lib.layout")
 local lifecycle = require("rex-workspaces.lib.lifecycle")
 local path = require("rex-workspaces.lib.path")
+local platform = require("rex-workspaces.lib.platform")
 local stash = require("rex-workspaces.lib.stash")
 local spec = require("rex-workspaces.lib.spec")
 local store = require("rex-workspaces.lib.store")
@@ -18,6 +19,10 @@ local CATEGORY = "Workspaces"
 local UI_PANES = { [ui_labels.LABEL] = true, [ui_labels.EDIT_LABEL] = true }
 
 M.VERBS = { "open", "start", "stop", "restart", "pause", "save_close", "close" }
+
+local function supported(verb)
+  return not (verb == "pause" and platform.windows)
+end
 
 local EVERY_WORKSPACE = { open = true, start = true, pause = true, save_close = true, close = true }
 
@@ -289,15 +294,17 @@ function M.new(rex, api, ui, settings)
 
   function self.register()
     for _, verb in ipairs(M.VERBS) do
-      define({
-        name = "workspace_" .. verb,
-        title = "Workspace: " .. TITLES[verb]:format("…"),
-        description = DESCRIPTIONS[verb],
-        args = { name = "string", select = "boolean?" },
-        run = function(ctx, args)
-          return verbs[verb](get(args.name), ctx, args)
-        end,
-      })
+      if supported(verb) then
+        define({
+          name = "workspace_" .. verb,
+          title = "Workspace: " .. TITLES[verb]:format("…"),
+          description = DESCRIPTIONS[verb],
+          args = { name = "string", select = "boolean?" },
+          run = function(ctx, args)
+            return verbs[verb](get(args.name), ctx, args)
+          end,
+        })
+      end
     end
 
     define({
@@ -412,7 +419,7 @@ function M.new(rex, api, ui, settings)
   function self.register_each(cfg)
     for _, ws in ipairs(cfg.list) do
       for _, verb in ipairs(M.VERBS) do
-        if per_workspace(ws, verb) then
+        if supported(verb) and per_workspace(ws, verb) then
           local name = ws.name
           local title = (verb == "stop" and spec.stops_panes(ws)) and STOP_ALL or TITLES[verb]
           define({

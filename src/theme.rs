@@ -3,7 +3,7 @@ use ratatui::style::{Color, Modifier, Style};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const CACHE_FILE: &str = "theme.json";
 
@@ -173,6 +173,7 @@ fn parse_color(reply: &str, code: &str) -> Option<Rgb> {
     ))
 }
 
+#[cfg(unix)]
 fn device_attributes_seen(buf: &[u8]) -> bool {
     let text = String::from_utf8_lossy(buf);
     text.match_indices("\x1b[?").any(|(i, _)| {
@@ -183,6 +184,12 @@ fn device_attributes_seen(buf: &[u8]) -> bool {
     })
 }
 
+#[cfg(not(unix))]
+fn query(_timeout: Duration) -> (String, bool) {
+    (String::new(), false)
+}
+
+#[cfg(unix)]
 fn query(timeout: Duration) -> (String, bool) {
     use std::os::fd::AsRawFd;
     let mut out = std::io::stdout();
@@ -194,7 +201,7 @@ fn query(timeout: Duration) -> (String, bool) {
         return (String::new(), false);
     }
     let fd = std::io::stdin().as_raw_fd();
-    let started = Instant::now();
+    let started = std::time::Instant::now();
     let mut buf = Vec::new();
     while !device_attributes_seen(&buf) {
         let Some(remaining) = timeout.checked_sub(started.elapsed()) else {

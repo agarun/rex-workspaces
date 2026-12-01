@@ -1,4 +1,5 @@
 local path = require("rex-workspaces.lib.path")
+local platform = require("rex-workspaces.lib.platform")
 local proc = require("rex-workspaces.lib.proc")
 local spec = require("rex-workspaces.lib.spec")
 local state = require("rex-workspaces.lib.state")
@@ -25,9 +26,18 @@ local RESUMING = {
 
 local LAYOUT = { "root", "servers_in", "servers", "focus", "tabs" }
 
+local function program_name(program)
+  local name = path.basename(path.normalize((program:gsub('^"(.*)"$', "%1"))))
+  return name and name:lower():gsub("%.exe$", ""):gsub("%.cmd$", "")
+end
+
 local function agent_of(cmd)
-  local program, rest = (cmd or ""):match("^(%S+)(.*)$")
-  local name = program and path.basename(program)
+  cmd = cmd or ""
+  local program, rest = cmd:match('^("[^"]+")(.*)$')
+  if program == nil then
+    program, rest = cmd:match("^(%S+)(.*)$")
+  end
+  local name = program and program_name(program)
   if AGENTS[name] == nil then
     return nil
   end
@@ -110,7 +120,7 @@ function M.snapshot(api, sid, draft, claude_dir)
       n = n + 1
       local block_id = draft.blocks[n]
       if p.cmd == nil then
-        screens[tostring(n)] = api.screen(sid, block_id)
+        screens[tostring(n)] = not platform.windows and api.screen(sid, block_id) or nil
       else
         p.cmd = M.resume_cmd(p.cmd, M.conversation(api, sid, block_id, p.cmd, claude_dir))
       end
@@ -142,6 +152,9 @@ function M.workspace(raw, snap, name, home)
 end
 
 function M.place_screens(api, dir, ws, snap)
+  if platform.windows then
+    return
+  end
   local n = 0
   for _, t in ipairs(ws.tabs) do
     spec.each_pane(t.panes, function(p)

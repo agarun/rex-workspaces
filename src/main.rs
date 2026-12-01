@@ -39,7 +39,7 @@ fn start_from_args(args: &[String]) -> Start {
             let dir = args.get(1).cloned().or_else(|| {
                 std::env::current_dir()
                     .ok()
-                    .map(|d| d.to_string_lossy().into_owned())
+                    .map(|d| spec::normalize(&d.to_string_lossy()))
             });
             Start::New(dir.unwrap_or_default())
         }
@@ -90,8 +90,17 @@ fn command(args: &[String]) -> Option<i32> {
     }
 }
 
+fn take_client(args: &mut Vec<String>) {
+    if args.first().map(String::as_str) == Some("--client") && args.len() > 1 {
+        let id = args.remove(1);
+        args.remove(0);
+        std::env::set_var("REX_CLIENT", id);
+    }
+}
+
 fn main() -> std::io::Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    take_client(&mut args);
     if let Some(code) = command(&args) {
         std::process::exit(code);
     }
@@ -100,7 +109,8 @@ fn main() -> std::io::Result<()> {
     let mut terminal = ratatui::init();
     let _restore = Restore;
     let flags = PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES);
-    execute!(stdout(), EnableMouseCapture, flags)?;
+    execute!(stdout(), EnableMouseCapture)?;
+    let _ = execute!(stdout(), flags);
     let mut app = App::new(start);
     while !app.quit {
         app.tick();

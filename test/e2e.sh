@@ -363,12 +363,12 @@ has "unknown workspace" "$e" 'no workspace named "nope"'
 echo "install"
 x="$T/xdg"
 bin="$repo/target/release/rex-workspaces"
-out1=$(XDG_CONFIG_HOME=$x "$bin" install 2>&1)
+out1=$(XDG_CONFIG_HOME=$x WSL_DISTRO_NAME= "$bin" install 2>&1)
 has "install reports done" "$out1" "Done."
 eq "module linked next to init.lua" "$(cd "$x/rex/rex-workspaces" && pwd -P)" "$(cd "$repo" && pwd -P)"
 eq "require line added once" "$(grep -c '"rex-workspaces"' "$x/rex/init.lua")" 1
 has "demo workspaces.json created" "$(cat "$x/rex/workspaces.json")" '"my-project"'
-out2=$(XDG_CONFIG_HOME=$x "$bin" install 2>&1)
+out2=$(XDG_CONFIG_HOME=$x WSL_DISTRO_NAME= "$bin" install 2>&1)
 eq "second install only reloads" "$out2" "Done. Press Cmd+O in Rex, or run: rex do workspace_list"
 has "loads in Rex" "$(rex config check "$x/rex/init.lua" 2>&1)" "actions: 24"
 

@@ -83,7 +83,25 @@ pub fn default_name(name: &str, home: &str, taken: &[String]) -> String {
     pick
 }
 
+pub fn normalize(path: &str) -> String {
+    let mut out = path.replace('\\', "/");
+    let b = out.as_bytes();
+    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'/' {
+        out.replace_range(0..1, &out[0..1].to_ascii_uppercase());
+    }
+    out
+}
+
+pub fn home() -> String {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_default();
+    normalize(&home)
+}
+
 pub fn expand(path: &str, home: &str) -> String {
+    let path = normalize(path);
+    let path = path.as_str();
     if path == "~" {
         return home.to_string();
     }
@@ -97,6 +115,8 @@ pub fn contract(path: &str, home: &str) -> String {
     if home.is_empty() {
         return path.to_string();
     }
+    let path = normalize(path);
+    let path = path.as_str();
     if path == home {
         return "~".into();
     }
@@ -116,5 +136,17 @@ mod tests {
         assert_eq!(default_name("shop", "/Users/me", &taken), "shop");
         assert_eq!(default_name("me", "/Users/me", &[]), "untitled");
         assert_eq!(default_name("", "/Users/me", &taken), "untitled 2");
+    }
+
+    #[test]
+    fn windows_paths_expand_and_contract() {
+        let home = "C:/Users/me";
+        assert_eq!(normalize("c:\\Users\\me\\p"), "C:/Users/me/p");
+        assert_eq!(normalize("/home/me"), "/home/me");
+        assert_eq!(expand("~/p", home), "C:/Users/me/p");
+        assert_eq!(expand("~\\p", home), "C:/Users/me/p");
+        assert_eq!(contract("c:\\Users\\me\\p", home), "~/p");
+        assert_eq!(contract("C:/Users/me", home), "~");
+        assert_eq!(default_name("me", home, &[]), "untitled");
     }
 }

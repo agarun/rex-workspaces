@@ -1,4 +1,5 @@
 local layout = require("rex-workspaces.lib.layout")
+local platform = require("rex-workspaces.lib.platform")
 
 local M = {}
 
@@ -28,9 +29,10 @@ function M.new(api, L, settings)
     if found ~= nil then
       return found or nil
     end
+    local exe = platform.windows and (M.BIN .. ".exe") or M.BIN
     local candidates = {
-      settings.module_dir .. "/bin/" .. M.BIN,
-      settings.module_dir .. "/target/release/" .. M.BIN,
+      settings.module_dir .. "/bin/" .. exe,
+      settings.module_dir .. "/target/release/" .. exe,
     }
     if settings.ui.bin then
       table.insert(candidates, 1, settings.ui.bin)
@@ -41,8 +43,12 @@ function M.new(api, L, settings)
         return found
       end
     end
-    local r = api.sh("command -v " .. M.BIN, { timeout = 5 })
-    found = r.ok and (r.stdout or ""):match("[^\n]+") or false
+    if platform.windows then
+      found = api.which(exe) or false
+    else
+      local r = api.sh("command -v " .. M.BIN, { timeout = 5 })
+      found = r.ok and (r.stdout or ""):match("[^\n]+") or false
+    end
     return found or nil
   end
 
@@ -93,7 +99,8 @@ function M.new(api, L, settings)
   end
 
   function ui.show(ctx, args, cwd, rows, view)
-    local bin = ui.bin()
+    local remote = ctx.server ~= nil
+    local bin = remote and "" or ui.bin()
     if bin == nil or ctx.session_id == nil then
       return false
     end
@@ -102,7 +109,16 @@ function M.new(api, L, settings)
     if layer then
       api.close_layer(ctx.session_id, layer)
     end
-    local command = { "/bin/sh", "-c", LAUNCH, "sh", bin, api.calling_app(ctx) or "" }
+    local client = api.calling_app(ctx) or ""
+    local command
+    if platform.windows and not remote then
+      command = { bin }
+      if client ~= "" then
+        command[2], command[3] = "--client", client
+      end
+    else
+      command = { "/bin/sh", "-c", LAUNCH, "sh", bin, client }
+    end
     for _, a in ipairs(args or {}) do
       command[#command + 1] = a
     end
@@ -138,6 +154,9 @@ function M.new(api, L, settings)
   end
 
   function ui.toggle(ctx, cwd, rows)
+    if api.forward(ctx, "workspace_ui") then
+      return
+    end
     local view = ctx.session_id and api.view(ctx.session_id) or nil
     if view then
       local layer = ui.open_layer(ctx.session_id, view)
@@ -159,6 +178,19 @@ function M.new(api, L, settings)
 
   function ui.edit_file(ctx, file)
     local command = { "/bin/sh", "-c", '"${EDITOR:-vi}" "$1" && rex config reload', "sh", file }
+    if platform.windows then
+      command = platform.powershell(
+        table.concat({
+          "$f = " .. platform.ps_quote(file),
+          "$e = $env:EDITOR",
+          "if (-not $e) { Start-Process -Wait notepad.exe -ArgumentList ('\"{0}\"' -f $f) }",
+          "elseif (Test-Path -LiteralPath $e) { & $e $f }",
+          "else { Invoke-Expression ($e + ' ''' + $f.Replace('''', '''''') + '''') }",
+          "if ($? -and -not $LASTEXITCODE) { rex config reload } else { Read-Host 'Press Enter to close' }",
+        }, "\n"),
+        true
+      )
+    end
     ui.float(ctx, M.EDIT_LABEL, command, settings.confdir, { 0.15, 0.1, 0.7, 0.7 })
   end
 

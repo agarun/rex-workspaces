@@ -68,7 +68,7 @@ impl App {
             selected: 0,
             status: None,
             busy: None,
-            home: std::env::var("HOME").unwrap_or_default(),
+            home: spec::home(),
             hits: Hits::default(),
             hover: None,
             pending_edit: None,
@@ -593,7 +593,7 @@ impl App {
             }
             "new" => {
                 let dir = std::env::current_dir()
-                    .map(|d| d.to_string_lossy().into_owned())
+                    .map(|d| spec::normalize(&d.to_string_lossy()))
                     .unwrap_or_default();
                 self.new_workspace(dir);
             }

@@ -596,7 +596,7 @@ impl Editor {
                 spec::set(
                     &mut self.spec,
                     ptr,
-                    if !on == *default {
+                    if on != *default {
                         None
                     } else {
                         Some(json!(!on))

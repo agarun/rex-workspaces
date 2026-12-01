@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.2
+
+### Added
+
+- Windows support. Install with `install.ps1`; the hotkey is `Ctrl+O`. Hooks run in PowerShell. Pause and the old output of idle shells after **Save & Close** are not available on Windows.
+- In WSL, installing offers to install the same version on Windows, so `Ctrl+O` in the Rex app opens your WSL workspaces in WSL sessions.
+- `make install-windows` builds and installs the Windows side from a WSL checkout.
+- `--client ID` option for the `rex-workspaces` binary, like `REX_CLIENT`.
+
+### Changed
+
+- The hotkey in a pane on another host opens that host's workspaces through its own rex-workspaces, which also switches the right Rex app.
+- `make install` copies the binary to `bin/`, so the Workspaces window finds it on remote hosts too.
+- **Close** in the Workspaces window asks first when the session has tabs or panes the workspace doesn't define, and names them. Press it again to close them too, or **Save & Close** to keep them. `workspace_close` takes `check=true` to do the same.
+
 ## 0.3.1
 
 ### Added

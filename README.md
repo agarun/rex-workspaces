@@ -6,11 +6,11 @@ rex-workspaces manages your projects in [Rex](https://www.superlogical.com/rex):
 
 A workspace is a saved definition of a Rex session. It configures the folders, tabs, panes, servers, and commands you want automatically opened or closed at the click of a button ⏺️
 
-The default hotkey is <kbd>Cmd</kbd>+<kbd>O</kbd>, [but can be configured](#setup-options)
+The default hotkey is <kbd>Cmd</kbd>+<kbd>O</kbd>/<kbd>Ctrl</kbd>+<kbd>O</kbd>, [but can be configured](#setup-options)
 
 ## Requirements
 
-[Rex](https://www.superlogical.com/rex/docs/installation) ([Remote Control enabled](#turn-on-remote-control)) + macOS or Linux
+[Rex](https://www.superlogical.com/rex/docs/installation) ([Remote Control enabled](#turn-on-remote-control))
 
 ## Install
 
@@ -41,6 +41,27 @@ git clone https://github.com/agarun/rex-workspaces
 cd rex-workspaces
 make install
 ```
+
+`make install` puts the binary in `bin/`. In WSL for Windows, you can also run
+`make install-windows` to build the Windows side with the Windows Rust toolchain (`cargo.exe`).
+
+### Windows
+
+In PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/agarun/rex-workspaces/main/install.ps1 | iex
+```
+
+This installs into `%AppData%\rex\rex-workspaces` and adds the `require` line to `%AppData%\rex\init.lua`.
+
+### Windows with WSL
+
+The Rex app on Windows takes its keys from the Windows Rex server, while your WSL workspaces live on the
+WSL Rex server. Install rex-workspaces in WSL with the install script or Homebrew. It offers to install the same
+version on Windows, so <kbd>Ctrl</kbd>+<kbd>O</kbd> works everywhere: in a WSL session it opens your WSL
+workspaces, and in a Windows session your Windows ones. A tab whose shell is `wsl.exe` in a Windows session
+is still a Windows session, so to reach your WSL workspaces, open your tabs and sessions on the WSL host.
 
 ### Installation
 
@@ -80,9 +101,9 @@ If you used Homebrew, run `brew uninstall rex-workspaces` after this command.
 ### Remote hosts
 
 Each Rex server reads its own config and runs its panes on its own machine, so install rex-workspaces on
-each host where you want to use it. The workspaces window lists the workspaces of the host it opens on, so
-attach to a host's session and open it there. If that host does not have rex-workspaces, the pane shows the
-install command to run there.
+each host where you want to use it. The workspaces window lists the workspaces of the host the focused pane
+is on: the hotkey hands the window to that host's rex-workspaces. If that host does not have
+rex-workspaces, the pane shows the install command to run there.
 
 To use another host's workspaces from this machine, send the action to that host with `-S`:
 
@@ -324,6 +345,8 @@ Nothing ends and nothing uses the CPU. Memory and ports stay held, and panes loo
 **Open** continues them where they were. **Stop**, **Restart** and **Close** continue the
 workspace first. A paused workspace is lost if Rex or the machine restarts.
 
+> NOTE: Pause is currently not available for workspaces on Windows (powershell).
+
 ## Worktrees
 
 Servers can run in any folder you choose, and you can optionally set it to a specific worktree in the "Edit" page.
@@ -395,7 +418,8 @@ from. New workspaces go to the first file, or to `workspaces.json` in the first 
 
 ```sh
 make build    # cargo build --release
-make install  # build, then link this checkout into Rex
+make install  # build, copy the binary to bin/, then link this checkout into Rex
+make install-windows  # in WSL: build with cargo.exe and install on Windows
 make test     # Rust, Lua (LuaJIT) and end-to-end tests on a temporary Rex server
 make lint     # stylua, luacheck, rustfmt, clippy
 ```
@@ -403,6 +427,6 @@ make lint     # stylua, luacheck, rustfmt, clippy
 ### Releasing
 
 To make a release, push a `v*` tag. The [release workflow](.github/workflows/release.yml)
-builds archives for macOS and Linux (arm64 and x86_64). Each archive has the binary and the
-Lua module. The workflow attaches the archives to the GitHub release. Then it writes
+builds archives for macOS and Linux (arm64 and x86_64) and a zip for Windows (x86_64). Each
+archive has the binary and the Lua module. The workflow attaches the archives to the GitHub release. Then it writes
 `Formula/rex-workspaces.rb`.

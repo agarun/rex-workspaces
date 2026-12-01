@@ -16,6 +16,7 @@ jobs:
           - { os: macos-26, target: x86_64-apple-darwin }
           - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc, exe: .exe }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -25,11 +26,12 @@ jobs:
       - if: contains(matrix.target, 'linux')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: cargo build --release --locked --target ${{ matrix.target }}
-      - run: packaging/package.sh ${{ matrix.target }} target/${{ matrix.target }}/release/rex-workspaces dist
+      - run: packaging/package.sh ${{ matrix.target }} target/${{ matrix.target }}/release/rex-workspaces${{ matrix.exe }} dist
+        shell: bash
       - uses: actions/upload-artifact@v5
         with:
           name: ${{ matrix.target }}
-          path: dist/rex-workspaces-${{ matrix.target }}.tar.gz
+          path: dist/rex-workspaces-${{ matrix.target }}.*
 
   release:
     needs: build
@@ -46,7 +48,9 @@ jobs:
       - run: awk -v v="## ${GITHUB_REF_NAME#v}" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md && grep -q . notes.md
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/rex-workspaces-*.tar.gz
+          files: |
+            dist/rex-workspaces-*.tar.gz
+            dist/rex-workspaces-*.zip
           body_path: notes.md
       - if: env.HOMEBREW_TAP_TOKEN == ''
         run: echo "::notice::HOMEBREW_TAP_TOKEN is not set; skipping the tap update"

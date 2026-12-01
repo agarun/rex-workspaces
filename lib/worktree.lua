@@ -48,7 +48,7 @@ local function find(api, list, wanted, home)
     end
   end
   local expanded = path.expand(wanted, home)
-  if expanded:sub(1, 1) ~= "/" then
+  if not path.is_abs(expanded) then
     return nil
   end
   local real = api.realpath(expanded)

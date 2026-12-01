@@ -1,12 +1,15 @@
+local platform = require("rex-workspaces.lib.platform")
+
 local M = {}
 
 local TERMINAL = "com.superlogical.terminal"
 
 local function decode_file_url(url)
   local without_host = url:gsub("^file://[^/]*", "")
-  return (without_host:gsub("%%(%x%x)", function(h)
+  local p = without_host:gsub("%%(%x%x)", function(h)
     return string.char(tonumber(h, 16))
-  end))
+  end)
+  return platform.slashes((p:gsub("^/(%a:)", "%1")))
 end
 
 function M.new(rex)
@@ -166,17 +169,50 @@ function M.new(rex)
     return (pcall(rex.client.queue, "client.palette.toggle"))
   end
 
+  function api.forward(ctx, action)
+    if not (ctx and ctx.server and rex.server) then
+      return false
+    end
+    local ok, host = pcall(rex.server, ctx.server)
+    if not ok or host == nil then
+      return false
+    end
+    local origin = (ctx.origin == "key" or ctx.origin == "palette") and ctx.origin or "api"
+    local called, r, err = pcall(host.call, "client.action", {
+      action = action,
+      origin = origin,
+      session_id = ctx.session_id,
+      block_id = ctx.block_id,
+    })
+    return called and r ~= nil and err == nil
+  end
+
   function api.sh(script, opts)
-    local shell = os.getenv("SHELL") or "/bin/sh"
-    local r, err = rex.exec({ shell, "-lc", script }, opts or {})
+    local argv
+    if platform.windows then
+      argv = platform.powershell("$PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'\n" .. script)
+    else
+      argv = { os.getenv("SHELL") or "/bin/sh", "-lc", script }
+    end
+    local r, err = rex.exec(argv, opts or {})
     if r == nil then
       error(err, 0)
     end
     return r
   end
 
+  function api.which(name)
+    local r = rex.exec({ "where.exe", "$PATH:" .. name }, { timeout = 5 })
+    local first = r and r.ok and (r.stdout or ""):match("[^\r\n]+")
+    return first and platform.slashes(first) or nil
+  end
+
   function api.sleep(seconds)
-    rex.exec({ "sleep", tostring(seconds) })
+    if rex.sleep then
+      rex.sleep(seconds)
+    else
+      rex.exec({ "sleep", tostring(seconds) })
+    end
   end
 
   function api.read(path)
@@ -211,7 +247,20 @@ function M.new(rex)
 
   local PRUNED = { "node_modules", ".git", "target", "dist", "build", ".venv", "vendor" }
 
+  local function lines(text)
+    local out = {}
+    for line in (text or ""):gmatch("[^\r\n]+") do
+      out[#out + 1] = platform.slashes(line)
+    end
+    table.sort(out)
+    return out
+  end
+
   function api.find(root, names, depth)
+    if platform.windows then
+      local r = rex.exec(platform.powershell(platform.find_script(root, names, depth, PRUNED, true)), { timeout = 10 })
+      return lines(r and r.stdout)
+    end
     local argv = { "find", root, "-mindepth", "1", "-maxdepth", tostring(depth) }
     any_name(argv, PRUNED)
     argv[#argv + 1] = "-prune"
@@ -228,6 +277,9 @@ function M.new(rex)
   end
 
   local function resolve(path)
+    if platform.windows then
+      return path
+    end
     local r = rex.exec({ "realpath", path }, { timeout = 5 })
     local real = r and r.ok and (r.stdout or ""):match("^[^\n]+")
     return real or path
@@ -236,9 +288,27 @@ function M.new(rex)
   api.realpath = resolve
 
   function api.worktrees(root)
-    local script = "git rev-parse --show-toplevel --show-prefix && git worktree list --porcelain"
-    local r = rex.exec({ "sh", "-c", script }, { cwd = root, timeout = 5 })
-    return r and r.ok and r.stdout or nil
+    local top = rex.exec({ "git", "rev-parse", "--show-toplevel", "--show-prefix" }, { cwd = root, timeout = 5 })
+    if not (top and top.ok) then
+      return nil
+    end
+    local list = rex.exec({ "git", "worktree", "list", "--porcelain" }, { cwd = root, timeout = 5 })
+    if not (list and list.ok) then
+      return nil
+    end
+    local text = (top.stdout or "") .. (list.stdout or "")
+    if not platform.windows then
+      return text
+    end
+    return (
+      text:gsub("\r", ""):gsub("[^\n]+", function(line)
+        local rest = line:match("^worktree (.+)$")
+        if rest then
+          return "worktree " .. platform.slashes(rest)
+        end
+        return line:match("^%a:[/\\]") and platform.slashes(line) or line
+      end)
+    )
   end
 
   function api.has_branch(dir, branch)
@@ -250,12 +320,25 @@ function M.new(rex)
   end
 
   function api.args(pid)
+    if platform.windows then
+      local id = tonumber(pid)
+      if id == nil then
+        return nil
+      end
+      local script = "(Get-CimInstance Win32_Process -Filter 'ProcessId=" .. id .. "').CommandLine"
+      local r = rex.exec(platform.powershell(script), { timeout = 10 })
+      local line = r and r.ok and (r.stdout or ""):match("^%s*([^\r\n]-)%s*[\r\n]*$")
+      return (line and line ~= "") and line or nil
+    end
     local r = rex.exec({ "ps", "-o", "args=", "-p", tostring(pid) }, { timeout = 5 })
     local line = r and r.ok and (r.stdout or ""):match("^%s*([^\n]-)%s*\n?$")
     return (line and line ~= "") and line or nil
   end
 
   function api.ps(pids)
+    if platform.windows then
+      return ""
+    end
     local argv = { "ps", "-o", "pid=", "-o", "ppid=", "-o", "uid=", "-o", "stat=" }
     if pids then
       argv[#argv + 1] = "-p"
@@ -272,7 +355,7 @@ function M.new(rex)
   end
 
   function api.signal(sig, pids)
-    if #pids == 0 then
+    if #pids == 0 or platform.windows then
       return
     end
     local argv = { "kill", "-" .. sig }
@@ -283,7 +366,11 @@ function M.new(rex)
   end
 
   function api.mkdir(dir)
-    rex.exec({ "mkdir", "-p", dir }, { timeout = 5 })
+    if platform.windows then
+      rex.exec(platform.mkdir(dir), { timeout = 5 })
+    else
+      rex.exec({ "mkdir", "-p", dir }, { timeout = 5 })
+    end
   end
 
   function api.remove(path)
@@ -299,6 +386,9 @@ function M.new(rex)
     end
     f:write(text)
     f:close()
+    if platform.windows then
+      os.remove(path)
+    end
     local ok, rename_err = os.rename(tmp, path)
     if not ok then
       error(rename_err, 0)

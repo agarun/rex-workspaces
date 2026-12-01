@@ -1,19 +1,36 @@
 local M = {}
 
+function M.normalize(path)
+  if type(path) ~= "string" then
+    return path
+  end
+  return (path:gsub("\\", "/"):gsub("^(%a):/", function(d)
+    return d:upper() .. ":/"
+  end))
+end
+
+function M.is_abs(path)
+  return type(path) == "string" and (path:sub(1, 1) == "/" or path:match("^%a:/") ~= nil)
+end
+
 function M.expand(path, home)
   if type(path) ~= "string" then
     return path
   end
+  path = M.normalize(path)
   if path == "~" then
     return home
   end
-  return (path:gsub("^~/", home .. "/"))
+  return (path:gsub("^~/", function()
+    return home .. "/"
+  end))
 end
 
 function M.contract(path, home)
   if type(path) ~= "string" or home == "" then
     return path
   end
+  path = M.normalize(path)
   if path == home then
     return "~"
   end
@@ -28,7 +45,8 @@ function M.join(dir, path)
   if path == nil or path == "" or path == "." then
     return dir
   end
-  if path:sub(1, 1) == "/" or dir == nil then
+  path = M.normalize(path)
+  if M.is_abs(path) or dir == nil then
     return path
   end
   return (dir:gsub("/+$", "")) .. "/" .. path
@@ -46,7 +64,8 @@ function M.relative(path, root)
 end
 
 function M.dirname(path)
-  return (path:gsub("/[^/]*$", ""))
+  local dir = path:gsub("/[^/]*$", "")
+  return dir:match("^%a:$") and (dir .. "/") or dir
 end
 
 function M.basename(path)

@@ -24,7 +24,13 @@ impl Picker {
         let dir = if start.is_dir() {
             start
         } else {
-            relative_to.clone().unwrap_or_else(|| PathBuf::from("/"))
+            relative_to.clone().unwrap_or_else(|| {
+                PathBuf::from(if cfg!(windows) {
+                    crate::spec::home()
+                } else {
+                    "/".into()
+                })
+            })
         };
         let mut picker = Self {
             dir,
@@ -81,7 +87,7 @@ impl Picker {
     pub fn value(&self, home: &str) -> Option<String> {
         if let Some(root) = &self.relative_to {
             if let Ok(rel) = self.dir.strip_prefix(root) {
-                let rel = rel.to_string_lossy().into_owned();
+                let rel = crate::spec::normalize(&rel.to_string_lossy());
                 return if rel.is_empty() { None } else { Some(rel) };
             }
         }

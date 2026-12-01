@@ -8,6 +8,7 @@ pub enum Job {
     Verb {
         verb: String,
         name: String,
+        check: bool,
     },
     Save {
         name: String,
@@ -64,8 +65,8 @@ fn reloaded(result: Result<Value, String>) -> Result<Option<String>, String> {
 fn run(job: Job) -> Done {
     match job {
         Job::List => Done::List(rex::list()),
-        Job::Verb { verb, name } => {
-            let result = rex::verb(&verb, &name);
+        Job::Verb { verb, name, check } => {
+            let result = rex::verb(&verb, &name, check);
             Done::Verb { verb, name, result }
         }
         Job::Save {

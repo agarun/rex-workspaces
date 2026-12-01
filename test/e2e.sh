@@ -332,6 +332,18 @@ R do workspace_start name=beta --json >/dev/null
 eq "servers tab back" "$(windows beta)" "main,servers"
 R do workspace_close name=beta --json >/dev/null
 
+echo "close asks about added panes"
+R do workspace_start name=beta select=false >/dev/null
+r=$(R do workspace_close name=beta check=true --json)
+eq "nothing added: closes" "$(jq .stopped <<<"$r")" true
+R do workspace_start name=beta select=false >/dev/null
+R window new -s "$(sid_of beta)" mine --focus=false >/dev/null
+r=$(R do workspace_close name=beta check=true --json)
+eq "added tab reported" "$(jq '.added | length' <<<"$r")" 1
+eq "session kept" "$([[ -n $(sid_of beta) ]] && echo open)" open
+R do workspace_close name=beta >/dev/null
+eq "close without check closes" "$(sid_of beta)" ""
+
 echo "add (detects servers)"
 r=$(R do workspace_add name=gamma root="$T/root" edit=false --json 2>&1)
 has "returns the file" "$r" "workspaces.json"

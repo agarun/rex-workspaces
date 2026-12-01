@@ -134,6 +134,48 @@ function M.close(api, ws)
   return { stopped = true, session_id = sid, forced = forced }
 end
 
+local function program(api, sid, block)
+  local ok, p = pcall(api.process, sid, block.block_id)
+  local name = ok and p and p.foreground and p.foreground.name
+  return name and name:gsub("^%-", ""):gsub("%.exe$", "") or block.label or "shell"
+end
+
+function M.added(api, ws, skip)
+  local sid = M.find_session(api, ws.name)
+  if sid == nil then
+    return {}
+  end
+  local tabs, server_labels = {}, {}
+  for _, t in ipairs(ws.tabs) do
+    local labels = {}
+    spec.each_pane(t.panes, function(p)
+      labels[p.label] = true
+    end)
+    tabs[t.name] = labels
+  end
+  for _, s in ipairs(ws.servers) do
+    server_labels[s.label] = true
+  end
+  if ws.servers_in == "tab" then
+    tabs[spec.SERVERS_TAB] = server_labels
+  end
+  local out = {}
+  for _, w in ipairs(api.view(sid).windows or {}) do
+    local labels = tabs[w.label]
+    for _, layer in ipairs(w.layers or {}) do
+      for _, b in ipairs(layer.blocks or {}) do
+        local known = (skip or {})[b.label]
+          or (layer.kind == "floating" and server_labels[b.label])
+          or (labels ~= nil and labels[b.label])
+        if not known then
+          out[#out + 1] = program(api, sid, b)
+        end
+      end
+    end
+  end
+  return out
+end
+
 function M.restart(api, L, ws, opts)
   M.stop(api, ws, { panes = false })
   return M.start(api, L, ws, opts)

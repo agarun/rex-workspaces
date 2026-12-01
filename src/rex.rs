@@ -47,10 +47,13 @@ pub fn list() -> Result<Value, String> {
     action("workspace_list", json!({}))
 }
 
-pub fn verb(verb: &str, name: &str) -> Result<Value, String> {
+pub fn verb(verb: &str, name: &str, check: bool) -> Result<Value, String> {
     let mut args = json!({ "name": name });
     if verb != "open" {
         args["select"] = json!(false);
+    }
+    if check {
+        args["check"] = json!(true);
     }
     action(&format!("workspace_{verb}"), args)
 }

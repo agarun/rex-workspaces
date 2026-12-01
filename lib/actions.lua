@@ -221,7 +221,13 @@ function M.new(rex, api, ui, settings)
       unpause(ws)
       return lifecycle.stop(api, ws)
     end,
-    close = function(ws)
+    close = function(ws, _, args)
+      if args and args.check then
+        local added = lifecycle.added(api, ws, UI_PANES)
+        if #added > 0 then
+          return { stopped = false, added = added }
+        end
+      end
       unpause(ws)
       local was_stashed = stashed(ws)
       stash.discard(api, settings.state, ws)
@@ -299,7 +305,7 @@ function M.new(rex, api, ui, settings)
           name = "workspace_" .. verb,
           title = "Workspace: " .. TITLES[verb]:format("…"),
           description = DESCRIPTIONS[verb],
-          args = { name = "string", select = "boolean?" },
+          args = { name = "string", select = "boolean?", check = "boolean?" },
           run = function(ctx, args)
             return verbs[verb](get(args.name), ctx, args)
           end,

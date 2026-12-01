@@ -53,6 +53,7 @@ pub struct App {
     button_focus: Option<usize>,
     filter: Option<String>,
     here: Option<String>,
+    confirm_close: Option<String>,
     order: Option<Vec<String>>,
 }
 
@@ -81,6 +82,7 @@ impl App {
             button_focus: None,
             filter: None,
             here: None,
+            confirm_close: None,
             order: None,
         };
 
@@ -182,6 +184,28 @@ impl App {
                 }
             }
             Done::Verb { verb, name, result } => match result {
+                Ok(v) if v["added"].as_array().is_some_and(|a| !a.is_empty()) => {
+                    self.busy = None;
+                    let added: Vec<&str> = v["added"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    let paused = self
+                        .workspaces
+                        .iter()
+                        .any(|w| w["name"] == name.as_str() && w["paused"] == true);
+                    let save = if paused { "" } else { ", or Ctrl+S to save it" };
+                    self.status = Some((
+                        format!(
+                            "Close also quits: {}. Press c again{save}.",
+                            added.join(", ")
+                        ),
+                        true,
+                    ));
+                    self.confirm_close = Some(name);
+                }
                 Ok(v) if verb == "open" && v["selected"] == json!(true) => self.quit = true,
                 Ok(_) if verb == "open" => {
                     self.busy = None;
@@ -372,11 +396,14 @@ impl App {
             "save_close" => "Saving",
             _ => "Starting",
         };
+        let check = verb == "close" && self.confirm_close.as_deref() != Some(name.as_str());
+        self.confirm_close = None;
         self.busy = Some(format!("{running} {name}…"));
         self.status = None;
         self.spawn(Job::Verb {
             verb: verb.into(),
             name,
+            check,
         });
     }
 
@@ -665,6 +692,7 @@ impl App {
 
     fn move_selection(&mut self, delta: i32) {
         self.button_focus = None;
+        self.confirm_close = None;
         let visible = self.visible();
         let at = visible
             .iter()

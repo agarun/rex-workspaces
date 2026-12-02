@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.3
+
+### Changed
+
+- **Save new** saves the conversation each agent is in, like **Save & Close**. `claude` is saved as `claude --resume <id>`; `codex` and `opencode` keep running and are saved as `codex resume --last` and `opencode --continue`. To start an agent fresh instead, `/clear` it or quit it before saving.
+- A `claude` pane started with `--resume` is saved with the conversation it is in now, not the one it started with.
+
+### Fixed
+
+- `claude` panes started with their own `CLAUDE_CONFIG_DIR` come back with it, so `--resume` finds their conversation.
+- **Save new** no longer gives every pane that shares a label, such as `shell`, the command of the first one.
+- A second `setup{}` call in your config is ignored with a warning, instead of defining every action twice.
+- `rex-workspaces install` leaves an `init.lua` that loads another config file alone and says where to add the line.
+- The Workspaces window selects the current session's workspace, and **Save new** works, when `REX_SESSION` isn't set.
+
 ## 0.3.2
 
 ### Added

@@ -123,10 +123,28 @@ fn link(module: &Path, conf: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn mentions_module(text: &str) -> bool {
+    text.contains("\"rex-workspaces\"") || text.contains("'rex-workspaces'")
+}
+
+fn loads_other_file(text: &str) -> bool {
+    text.lines().any(|line| {
+        let code = line.split("--").next().unwrap_or_default();
+        code.contains("dofile") || code.contains("loadfile")
+    })
+}
+
 fn add_require(conf: &Path) -> Result<(), String> {
     let init = conf.join("init.lua");
     let text = fs::read_to_string(&init).unwrap_or_default();
-    if text.contains("\"rex-workspaces\"") {
+    if mentions_module(&text) {
+        return Ok(());
+    }
+    if loads_other_file(&text) {
+        println!(
+            "{} loads another config file, so it was left alone. If that file doesn't already set up rex-workspaces, add this line to it:\n  {REQUIRE}",
+            init.display()
+        );
         return Ok(());
     }
     let mut file = fs::OpenOptions::new()
@@ -286,7 +304,7 @@ fn remove_require(conf: &Path) -> Result<(), String> {
     };
     let kept: Vec<&str> = text.lines().filter(|l| l.trim() != REQUIRE).collect();
     if kept.len() == text.lines().count() {
-        if text.contains("\"rex-workspaces\"") {
+        if mentions_module(&text) {
             eprintln!(
                 "{} still requires rex-workspaces; remove that line",
                 init.display()

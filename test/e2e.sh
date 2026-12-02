@@ -388,6 +388,14 @@ twice=$(rex config check "$x/rex/init.lua" 2>&1)
 has "a second setup is ignored" "$twice" "actions: 24"
 if grep -q "already defined" <<<"$twice"; then no "a second setup defines nothing" "$twice"; else ok "a second setup defines nothing"; fi
 
+y="$T/xdg-shim"
+mkdir -p "$y/rex"
+shim="dofile(\"$x/rex/init.lua\")"
+printf '%s\n' "$shim" > "$y/rex/init.lua"
+out3=$(XDG_CONFIG_HOME=$y WSL_DISTRO_NAME= "$bin" install 2>&1)
+eq "install leaves a shim init.lua alone" "$(cat "$y/rex/init.lua")" "$shim"
+has "install says where to add the line" "$out3" "loads another config file"
+
 if [[ ! -x $bin ]]; then
   echo "ui: skipped, run make build"
 else

@@ -1204,6 +1204,48 @@ test("capture live prefers what runs now and keeps pane stop", function()
   eq(live[2], { label = "tests", cmd = "make test" }, "falls back to the workspace's command")
 end)
 
+test("capture reads panes that share a label from what runs in them", function()
+  local windows = {
+    {
+      window_id = "w1",
+      label = "main",
+      layers = {
+        {
+          kind = "tiled",
+          blocks = { { block_id = "b1", label = "shell" }, { block_id = "b2", label = "shell" } },
+          layout = split("horizontal", leaf("b1"), leaf("b2")),
+        },
+      },
+    },
+  }
+  local api = fake({ windows = windows })
+  api.view = function()
+    return { label = "app", active_window_id = "w1", windows = windows }
+  end
+  api.pwd = function()
+    return "/r"
+  end
+  api.args = function()
+    return "opencode"
+  end
+  api.process = function(_, b)
+    local fg = b == "b2" and { name = "opencode", pid = 9 } or { name = "zsh", pid = 2 }
+    return { foreground = fg, ancestors = { { pid = 2, name = "zsh" } }, child = { pid = 2, name = "zsh" } }
+  end
+  local ws = ws_of({
+    root = "/r",
+    tabs = {
+      {
+        name = "main",
+        panes = { { label = "shell", cmd = "claude --resume old" }, { label = "shell", cmd = "vim" } },
+      },
+    },
+  })
+  local panes = capture.session(api, "s1", { home = HOME, root = "/r", ws = ws }).spec.tabs[1].panes
+  eq(panes[1].cmd, nil, "an idle pane doesn't take another pane's command")
+  eq(panes[2].cmd, "opencode")
+end)
+
 test("pause walks each pane's tree, parents first, own processes only", function()
   local procs = pause.parse_ps(table.concat({
     "    1     0     0 Ss",

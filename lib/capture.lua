@@ -169,13 +169,19 @@ local function known_servers(api, sid, ws, raw)
 end
 
 local function known_panes(ws)
-  local panes = {}
+  local panes, shared = {}, {}
   if ws then
     for _, t in ipairs(ws.tabs) do
       each_leaf(t.panes, function(p)
-        panes[p.label] = panes[p.label] or p
+        if panes[p.label] then
+          shared[p.label] = true
+        end
+        panes[p.label] = p
       end)
     end
+  end
+  for label in pairs(shared) do
+    panes[label] = nil
   end
   return panes
 end

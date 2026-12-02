@@ -39,7 +39,17 @@ local function find_json(dir, depth)
   return files
 end
 
+local set_up = false
+
 function M.setup(opts)
+  if set_up then
+    rex.log(
+      "warn",
+      "rex-workspaces: setup{} ran more than once, so the later call was ignored; remove the extra one from your config"
+    )
+    return
+  end
+  set_up = true
   local home = platform.home()
   local state_home = platform.state_home(home)
   local settings, unknown = options.resolve(opts, MODULE_DIR, home, find_json, state_home)

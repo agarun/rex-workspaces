@@ -383,6 +383,10 @@ has "demo workspaces.json created" "$(cat "$x/rex/workspaces.json")" '"my-projec
 out2=$(XDG_CONFIG_HOME=$x WSL_DISTRO_NAME= "$bin" install 2>&1)
 eq "second install only reloads" "$out2" "Done. Press Cmd+O in Rex, or run: rex do workspace_list"
 has "loads in Rex" "$(rex config check "$x/rex/init.lua" 2>&1)" "actions: 24"
+printf 'require("rex-workspaces").setup{}\n' >> "$x/rex/init.lua"
+twice=$(rex config check "$x/rex/init.lua" 2>&1)
+has "a second setup is ignored" "$twice" "actions: 24"
+if grep -q "already defined" <<<"$twice"; then no "a second setup defines nothing" "$twice"; else ok "a second setup defines nothing"; fi
 
 if [[ ! -x $bin ]]; then
   echo "ui: skipped, run make build"

@@ -5,7 +5,9 @@ use std::thread;
 
 pub enum Job {
     Hosts,
-    List,
+    List {
+        gen: u64,
+    },
     Verb {
         verb: String,
         name: String,
@@ -33,8 +35,16 @@ pub enum Job {
 }
 
 pub enum Done {
-    Hosts(Vec<String>),
-    List(Option<String>, Result<Value, String>),
+    Host {
+        index: usize,
+        label: String,
+        list: Value,
+    },
+    List {
+        gen: u64,
+        host: Option<String>,
+        result: Result<Value, String>,
+    },
     Verb {
         verb: String,
         name: String,
@@ -64,11 +74,25 @@ fn reloaded(host: Option<&str>, result: Result<Value, String>) -> Result<Option<
     Ok(rex::reload(host).err())
 }
 
-fn run(host: Option<String>, job: Job) -> Done {
+fn run(tx: &Sender<Done>, host: Option<String>, job: Job) {
     let h = host.as_deref();
-    match job {
-        Job::Hosts => Done::Hosts(rex::plugin_hosts()),
-        Job::List => Done::List(host.clone(), rex::list(h)),
+    let done = match job {
+        Job::Hosts => {
+            for (index, label) in rex::host_candidates().into_iter().enumerate() {
+                let tx = tx.clone();
+                thread::spawn(move || {
+                    if let Some(list) = rex::probe_host(&label) {
+                        let _ = tx.send(Done::Host { index, label, list });
+                    }
+                });
+            }
+            return;
+        }
+        Job::List { gen } => Done::List {
+            gen,
+            host: host.clone(),
+            result: rex::list(h),
+        },
         Job::Verb { verb, name, check } => {
             let result = rex::verb(h, &verb, &name, check);
             Done::Verb { verb, name, result }
@@ -94,12 +118,13 @@ fn run(host: Option<String>, job: Job) -> Done {
             name,
             result: rex::capture(h, &session),
         },
-    }
+    };
+    let _ = tx.send(done);
 }
 
 pub fn spawn(tx: &Sender<Done>, host: Option<String>, job: Job) {
     let tx = tx.clone();
     thread::spawn(move || {
-        let _ = tx.send(run(host, job));
+        run(&tx, host, job);
     });
 }

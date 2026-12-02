@@ -14,11 +14,13 @@ use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::Frame;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 const REFRESH: Duration = Duration::from_secs(2);
+const REMOTE_REFRESH: Duration = Duration::from_secs(5);
 pub enum Start {
     List,
     Edit(String),
@@ -57,6 +59,10 @@ pub struct App {
     order: Option<Vec<String>>,
     hosts: Vec<String>,
     host: Option<String>,
+    host_indices: HashMap<String, usize>,
+    host_lists: HashMap<Option<String>, Value>,
+    hosts_probed: bool,
+    list_gen: u64,
 }
 
 impl App {
@@ -88,14 +94,18 @@ impl App {
             order: None,
             hosts: Vec::new(),
             host: None,
+            host_indices: HashMap::new(),
+            host_lists: HashMap::new(),
+            hosts_probed: false,
+            list_gen: 0,
         };
-        app.spawn(Job::Hosts);
 
         match start {
             Start::List => {
                 app.here = std::env::var("REX_SESSION").ok().filter(|s| !s.is_empty());
                 if let Some(v) = cache::load("list.json") {
                     app.apply_list(&v);
+                    app.host_lists.insert(None, v);
                 }
             }
             Start::Edit(name) => app.pending_edit = Some(name),
@@ -112,7 +122,7 @@ impl App {
     fn refresh(&mut self) {
         if !self.listing {
             self.listing = true;
-            self.spawn(Job::List);
+            self.spawn(Job::List { gen: self.list_gen });
         }
     }
 
@@ -120,10 +130,21 @@ impl App {
         while let Ok(done) = self.rx.try_recv() {
             self.handle(done);
         }
-        let due = self.last_list.is_none_or(|t| t.elapsed() >= REFRESH);
-        if due && matches!(self.screen, Screen::List) {
-            self.last_list = Some(Instant::now());
-            self.refresh();
+        if matches!(self.screen, Screen::List) {
+            if !self.hosts_probed {
+                self.hosts_probed = true;
+                self.spawn(Job::Hosts);
+            }
+            let interval = if self.host.is_some() {
+                REMOTE_REFRESH
+            } else {
+                REFRESH
+            };
+            let due = self.last_list.is_none_or(|t| t.elapsed() >= interval);
+            if due {
+                self.last_list = Some(Instant::now());
+                self.refresh();
+            }
         }
     }
 
@@ -168,16 +189,21 @@ impl App {
 
     fn handle(&mut self, done: Done) {
         match done {
-            Done::Hosts(hosts) => self.hosts = hosts,
-            Done::List(host, _) if host != self.host => {
-                self.listing = false;
-                self.last_list = None;
+            Done::Host { index, label, list } => {
+                self.host_lists.insert(Some(label.clone()), list);
+                if self.host_indices.insert(label.clone(), index).is_none() {
+                    self.hosts.push(label);
+                }
+                self.hosts
+                    .sort_by_key(|h| self.host_indices.get(h).copied().unwrap_or(usize::MAX));
             }
-            Done::List(_, result) => {
+            Done::List { gen, .. } if gen != self.list_gen => {}
+            Done::List { host, result, .. } => {
                 self.listing = false;
                 match result {
                     Ok(v) => {
-                        if self.host.is_none() {
+                        self.host_lists.insert(host.clone(), v.clone());
+                        if host.is_none() {
                             cache::store("list.json", &v);
                         }
                         self.apply_list(&v);
@@ -564,9 +590,13 @@ impl App {
     }
 
     fn open_picker(&mut self) {
-        let Screen::Edit(ed) = &self.screen else {
+        let Screen::Edit(ed) = &mut self.screen else {
             return;
         };
+        if self.host.is_some() {
+            ed.message = Some(("Folder picker works only on this host".into(), true));
+            return;
+        }
         let Some((ptr, browse)) = ed.browse_target() else {
             return;
         };
@@ -664,7 +694,9 @@ impl App {
     }
 
     fn list_extra(&mut self, i: usize) {
-        if let Some((action, _, _)) = list::extras(!self.workspaces.is_empty()).get(i) {
+        if let Some((action, _, _)) =
+            list::extras(!self.workspaces.is_empty(), self.host.is_some()).get(i)
+        {
             self.list_action(action);
         }
     }
@@ -680,7 +712,7 @@ impl App {
             .find(|(_, b)| b.key == key)
             .map(|(a, _)| a)
             .or_else(|| {
-                list::extras(!self.workspaces.is_empty())
+                list::extras(!self.workspaces.is_empty(), self.host.is_some())
                     .into_iter()
                     .find(|(_, _, k)| *k == key)
                     .map(|(a, _, _)| a)
@@ -793,7 +825,7 @@ impl App {
             KeyCode::Enter | KeyCode::Char('o') if self.current().is_some() => {
                 self.list_action("open")
             }
-            KeyCode::Char('h') if !self.hosts.is_empty() => self.next_host(),
+            KeyCode::Char('h') if !self.hosts.is_empty() && self.busy.is_none() => self.next_host(),
             KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
             KeyCode::Char(c) => {
                 let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
@@ -816,16 +848,23 @@ impl App {
             None => self.hosts.first().cloned(),
             Some(i) => self.hosts.get(i + 1).cloned(),
         };
-        self.workspaces.clear();
-        self.loaded = false;
+        self.list_gen += 1;
+        self.listing = false;
+        self.last_list = None;
         self.selected = 0;
         self.status = None;
         self.busy = None;
         self.button_focus = None;
-        self.last_list = None;
         self.here = None;
         self.confirm_close = None;
         self.order = None;
+        if let Some(cached) = self.host_lists.get(&self.host).cloned() {
+            self.apply_list(&cached);
+            self.order = Some(self.names());
+        } else {
+            self.workspaces.clear();
+            self.loaded = false;
+        }
     }
 
     fn editor_key(&mut self, k: KeyEvent) {
@@ -1217,5 +1256,47 @@ mod tests {
             capture_message(&json!({})),
             "Check the name, tabs and panes, then save."
         );
+    }
+
+    #[test]
+    fn host_switch_uses_probe_cache_and_ignores_stale_list() {
+        let mut app = App::new(Start::Edit("x".into()));
+        let local_list = json!({ "workspaces": [{ "name": "local-ws", "running": false }] });
+        let desktop_list = json!({ "workspaces": [{ "name": "desktop-ws", "running": true }] });
+        let studio_list = json!({ "workspaces": [{ "name": "studio-ws", "running": false }] });
+
+        app.handle(Done::List {
+            gen: app.list_gen,
+            host: None,
+            result: Ok(local_list.clone()),
+        });
+        // Probes arrive out of order: index 1 before index 0
+        app.handle(Done::Host {
+            index: 1,
+            label: "studio".into(),
+            list: studio_list,
+        });
+        app.handle(Done::Host {
+            index: 0,
+            label: "desktop".into(),
+            list: desktop_list,
+        });
+        assert_eq!(app.hosts, ["desktop", "studio"]);
+
+        let old_gen = app.list_gen;
+        app.listing = true;
+        app.next_host();
+        assert_eq!(app.host.as_deref(), Some("desktop"));
+        assert!(!app.listing);
+        assert!(app.loaded);
+        assert_eq!(app.selected_name().as_deref(), Some("desktop-ws"));
+
+        // Stale response from previous host generation is ignored
+        app.handle(Done::List {
+            gen: old_gen,
+            host: None,
+            result: Ok(local_list),
+        });
+        assert_eq!(app.selected_name().as_deref(), Some("desktop-ws"));
     }
 }

@@ -81,8 +81,15 @@ pub fn matches(name: &str, query: &str) -> bool {
 fn host_row(hosts: &[String], host: Option<&str>) -> Line<'static> {
     let p = palette();
     let mut spans = vec![Span::styled("Host  ", muted())];
-    for label in std::iter::once("local").chain(hosts.iter().map(String::as_str)) {
-        let current = host.unwrap_or("local") == label;
+    for (i, label) in std::iter::once("local")
+        .chain(hosts.iter().map(String::as_str))
+        .enumerate()
+    {
+        let current = if i == 0 {
+            host.is_none()
+        } else {
+            host == Some(label)
+        };
         let style = if current {
             bold().fg(p.accent)
         } else {
@@ -137,17 +144,27 @@ pub fn buttons(selected: Option<&Value>) -> Vec<(&'static str, Button)> {
     out
 }
 
-pub fn extras(any: bool) -> Vec<(&'static str, &'static str, &'static str)> {
-    let mut out = vec![("new", "New", "n"), ("capture", "Save new", "w")];
+pub fn extras(any: bool, remote: bool) -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut out = vec![("new", "New", "n")];
+    if !remote {
+        out.push(("capture", "Save new", "w"));
+    }
     if any {
         out.push(("filter", "Filter", "/"));
     }
     out
 }
 
-fn extras_line(f: &mut Frame, rect: Rect, any: bool, hits: &mut Hits, hover: Option<Target>) {
+fn extras_line(
+    f: &mut Frame,
+    rect: Rect,
+    any: bool,
+    remote: bool,
+    hits: &mut Hits,
+    hover: Option<Target>,
+) {
     let mut x = rect.x;
-    for (i, (_, label, key)) in extras(any).into_iter().enumerate() {
+    for (i, (_, label, key)) in extras(any, remote).into_iter().enumerate() {
         let width = (label.chars().count() + key.chars().count() + 1) as u16;
         if x + width > rect.x + rect.width {
             break;
@@ -340,11 +357,16 @@ pub fn render(f: &mut Frame, area: Rect, view: View, hits: &mut Hits, hover: Opt
     };
     if extras_y >= top {
         let rect = Rect::new(area.x, extras_y, area.width, 1);
-        extras_line(f, rect, any, hits, hover);
+        extras_line(f, rect, any, view.host.is_some(), hits, hover);
     }
     draw_hosts(f, extras_y.saturating_sub(2));
     if let Some(status) = view.status {
-        let rect = Rect::new(area.x, extras_y.saturating_sub(2 + host_height), area.width, 1);
+        let rect = Rect::new(
+            area.x,
+            extras_y.saturating_sub(2 + host_height),
+            area.width,
+            1,
+        );
         line(f, rect, 0, status);
     }
 }
@@ -430,8 +452,10 @@ mod tests {
 
     #[test]
     fn filter_shows_only_with_workspaces() {
-        assert_eq!(extras(false).len(), 2);
-        assert_eq!(extras(true)[2].1, "Filter");
+        assert_eq!(extras(false, false).len(), 2);
+        assert_eq!(extras(true, false)[2].1, "Filter");
+        assert_eq!(extras(true, true).len(), 2);
+        assert!(extras(true, true).iter().all(|(a, _, _)| *a != "capture"));
     }
 
     #[test]
@@ -452,6 +476,11 @@ mod tests {
         assert_eq!(text, "Host  local  desktop   h switches");
         assert_eq!(row.spans[2].style, bold().fg(palette().accent));
         assert_eq!(row.spans[1].style, muted());
+
+        let local_named = ["local".to_string()];
+        let row = host_row(&local_named, None);
+        assert_eq!(row.spans[1].style, bold().fg(palette().accent));
+        assert_eq!(row.spans[2].style, muted());
     }
 
     #[test]

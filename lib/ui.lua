@@ -9,8 +9,9 @@ M.BIN = "rex-workspaces"
 M.INSTALL_URL = "https://raw.githubusercontent.com/agarun/rex-workspaces/main/install.sh"
 
 local LAUNCH = ([[
-local_bin=$1; client=$2; shift 2
+local_bin=$1; client=$2; session=$3; shift 3
 [ -n "$client" ] && export REX_CLIENT="$client"
+[ -n "$session" ] && export REX_SESSION="$session"
 home_bin="${REX_WORKSPACES_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/rex/rex-workspaces}/bin/rex-workspaces"
 for bin in "$local_bin" "$home_bin"; do
   [ -x "$bin" ] && exec "$bin" "$@"
@@ -114,10 +115,15 @@ function M.new(api, L, settings)
     if platform.windows and not remote then
       command = { bin }
       if client ~= "" then
-        command[2], command[3] = "--client", client
+        command[#command + 1] = "--client"
+        command[#command + 1] = client
+      end
+      if ctx.session_id and ctx.session_id ~= "" then
+        command[#command + 1] = "--session"
+        command[#command + 1] = ctx.session_id
       end
     else
-      command = { "/bin/sh", "-c", LAUNCH, "sh", bin, client }
+      command = { "/bin/sh", "-c", LAUNCH, "sh", bin, client, ctx.session_id or "" }
     end
     for _, a in ipairs(args or {}) do
       command[#command + 1] = a

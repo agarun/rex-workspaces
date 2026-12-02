@@ -88,7 +88,7 @@ impl App {
 
         match start {
             Start::List => {
-                app.here = std::env::var("REX_SESSION").ok().filter(|s| !s.is_empty());
+                app.here = rex_env("REX_SESSION");
                 if let Some(v) = cache::load("list.json") {
                     app.apply_list(&v);
                 }
@@ -168,6 +168,12 @@ impl App {
                 match result {
                     Ok(v) => {
                         cache::store("list.json", &v);
+                        if self.order.is_none() && self.here.is_none() {
+                            self.here = v["session_id"]
+                                .as_str()
+                                .filter(|s| !s.is_empty())
+                                .map(String::from);
+                        }
                         self.apply_list(&v);
                         self.here = None;
                         if self.order.is_none() {
@@ -594,7 +600,7 @@ impl App {
     }
 
     fn fit_window(&self, screen: &str) {
-        if std::env::var_os("REX_SESSION").is_none() {
+        if !in_rex() {
             return;
         }
         let before = ratatui::crossterm::terminal::size().ok();
@@ -624,10 +630,15 @@ impl App {
                     .unwrap_or_default();
                 self.new_workspace(dir);
             }
-            "capture" => match std::env::var("REX_SESSION") {
-                Ok(session) if !session.is_empty() => self.capture(session),
-                _ => self.fail("Open this window in Rex to save a session".into()),
-            },
+            "capture" => {
+                if let Some(session) = rex_env("REX_SESSION") {
+                    self.capture(session);
+                } else if rex_env("REX_BLOCK").is_some() {
+                    self.capture(String::new());
+                } else {
+                    self.fail("Open this window in Rex to save a session".into());
+                }
+            }
             "filter" => self.filter = Some(self.filter.take().unwrap_or_default()),
             _ => {}
         }
@@ -974,6 +985,14 @@ fn capture_message(v: &Value) -> String {
     }
 }
 
+fn rex_env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|s| !s.is_empty())
+}
+
+fn in_rex() -> bool {
+    rex_env("REX_BLOCK").is_some() || rex_env("REX_SESSION").is_some()
+}
+
 fn non_empty(s: String, fallback: &str) -> String {
     if s.is_empty() {
         fallback.to_string()
@@ -1035,6 +1054,17 @@ mod tests {
         v["workspaces"][2]["session_id"] = json!("session:here");
         app.here = Some("session:here".into());
         app.apply_list(&v);
+        assert_eq!(app.selected, 2);
+    }
+
+    #[test]
+    fn selects_the_workspace_from_list_session_id() {
+        let mut app = App::new(Start::Edit("x".into()));
+        app.pending_edit = None;
+        let mut v = sample();
+        v["workspaces"][2]["session_id"] = json!("session:here");
+        v["session_id"] = json!("session:here");
+        app.handle(Done::List(Ok(v)));
         assert_eq!(app.selected, 2);
     }
 

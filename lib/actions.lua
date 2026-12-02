@@ -109,7 +109,7 @@ function M.new(rex, api, ui, settings)
     return nil
   end
 
-  local function list()
+  local function list(ctx)
     local cfg, errs = self.load()
     local sessions = api.sessions()
     local out = {}
@@ -127,6 +127,7 @@ function M.new(rex, api, ui, settings)
       files = settings.files,
       primary = settings.primary,
       home = settings.home,
+      session_id = ctx and ctx.session_id or nil,
     }
   end
 

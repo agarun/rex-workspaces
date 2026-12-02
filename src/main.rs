@@ -90,17 +90,22 @@ fn command(args: &[String]) -> Option<i32> {
     }
 }
 
-fn take_client(args: &mut Vec<String>) {
-    if args.first().map(String::as_str) == Some("--client") && args.len() > 1 {
+fn take_flags(args: &mut Vec<String>) {
+    loop {
+        let var = match args.first().map(String::as_str) {
+            Some("--client") if args.len() > 1 => "REX_CLIENT",
+            Some("--session") if args.len() > 1 => "REX_SESSION",
+            _ => break,
+        };
         let id = args.remove(1);
         args.remove(0);
-        std::env::set_var("REX_CLIENT", id);
+        std::env::set_var(var, id);
     }
 }
 
 fn main() -> std::io::Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    take_client(&mut args);
+    take_flags(&mut args);
     if let Some(code) = command(&args) {
         std::process::exit(code);
     }

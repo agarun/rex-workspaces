@@ -335,6 +335,21 @@ function M.new(rex)
     return (line and line ~= "") and line or nil
   end
 
+  function api.env(pid, name)
+    if platform.windows or pid == nil then
+      return nil
+    end
+    local data = api.read("/proc/" .. tostring(pid) .. "/environ")
+    if data then
+      local val = ("\0" .. data):match("%z" .. name .. "=([^%z]+)")
+      return (val and val ~= "") and val or nil
+    end
+    local r = rex.exec({ "ps", "eww", "-o", "command=", "-p", tostring(pid) }, { timeout = 5 })
+    local line = r and r.ok and r.stdout
+    local val = line and (" " .. line):match("%s" .. name .. "=([^%s]+)")
+    return (val and val ~= "") and val or nil
+  end
+
   function api.ps(pids)
     if platform.windows then
       return ""

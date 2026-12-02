@@ -185,6 +185,11 @@ the session's name. If the session has no name, or its name is your login name, 
 `untitled`. Change the name if you like, check the result, then save. The workspace
 goes into the first workspaces file.
 
+Agents running in the session are saved with their conversations, so the workspace opens back
+into them. `claude` is saved as `claude --resume <id>`, with its `CLAUDE_CONFIG_DIR` if it has
+one. `codex` and `opencode` keep running, so they are saved as `codex resume --last` and
+`opencode --continue`. To start an agent fresh instead, `/clear` it or quit it before saving.
+
 From the command line:
 
 ```sh
@@ -319,11 +324,11 @@ and runs the `before_start` and `after_start` hooks:
 - Idle shells show their old output, then a new prompt.
 - Running commands start again. Servers that were stopped stay stopped.
 - Each agent continues its own conversation, even with several in one folder. `claude` runs as
-  `claude --resume <id>`, read from its session file. `codex` and `opencode` are quit with
-  <kbd>Ctrl</kbd>+<kbd>C</kbd> when you save and close, and run as `codex resume <id>` or
-  `opencode --session <id>` from the resume command they print. If no id is found, they continue
-  the last conversation in that folder: `claude --continue`, `codex resume --last` or
-  `opencode --continue`.
+  `claude --resume <id>`, read from its session file, with its `CLAUDE_CONFIG_DIR` kept.
+  `codex` and `opencode` are quit with <kbd>Ctrl</kbd>+<kbd>C</kbd> when you save and close,
+  and run as `codex resume <id>` or `opencode --session <id>` from the resume command they
+  print. If no id is found, they continue the last conversation in that folder:
+  `claude --continue`, `codex resume --last` or `opencode --continue`.
 - Program state that is not on disk, such as unsaved buffers, is lost.
 
 What was saved is used once. After that **Open** starts from the definition again. To make the

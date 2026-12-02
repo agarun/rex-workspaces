@@ -157,6 +157,10 @@ function M.new(rex, api, ui, settings)
     error('no session named "' .. wanted .. '"', 0)
   end
 
+  local function claude_dir()
+    return os.getenv("CLAUDE_CONFIG_DIR") or (settings.home .. "/.claude")
+  end
+
   local function draft(sid, live)
     local cfg = self.load()
     local label
@@ -270,8 +274,7 @@ function M.new(rex, api, ui, settings)
         return { saved = false, message = ws.name .. " is not open." }
       end
       unpause(ws, sid)
-      local claude_dir = os.getenv("CLAUDE_CONFIG_DIR") or (settings.home .. "/.claude")
-      stash.write(api, settings.state, ws, stash.snapshot(api, sid, draft(sid, true), claude_dir))
+      stash.write(api, settings.state, ws, stash.snapshot(api, sid, draft(sid, true), claude_dir()))
       local r = lifecycle.close(api, ws)
       r.saved = true
       r.message = "Saved and closed " .. ws.name .. ". Open it to bring it back."
@@ -282,12 +285,12 @@ function M.new(rex, api, ui, settings)
   local function save_session(ctx, args)
     local sid = session_id(ctx, args.session)
     if args.save == false then
-      return draft(sid)
+      return stash.resume_agents(api, sid, draft(sid), claude_dir())
     end
     if args.name == nil and ctx.session_id and ui.show(ctx, { "capture", sid }, nil, list_rows()) then
       return { shown = true }
     end
-    local d = draft(sid)
+    local d = stash.resume_agents(api, sid, draft(sid), claude_dir())
     local saved = store.save(files, args.name or d.name, d.spec)
     saved.notes = d.notes
     return saved

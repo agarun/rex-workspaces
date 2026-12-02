@@ -1359,11 +1359,109 @@ test("stash resumes each agent's own conversation", function()
   }
   eq(stash.conversation(api, "s", "b1", "claude", "/c"), "aaaa-1111")
   eq(#writes, 0, "claude is read from its session file, not quit")
-  eq(stash.conversation(api, "s", "b2", "codex", "/c"), "019f-new")
+  eq(stash.conversation(api, "s", "b2", "codex", "/c", true), "019f-new")
   eq(writes, { "b2\3" })
-  eq(stash.conversation(api, "s", "b3", "opencode", "/c"), nil, "nothing printed falls back")
+  eq(stash.conversation(api, "s", "b3", "opencode", "/c", true), nil, "nothing printed falls back")
   eq(#writes, 4, "gives up after three Ctrl-C")
   eq(stash.conversation(api, "s", "b3", "claude --resume x", "/c"), nil, "already resuming")
+end)
+
+test("stash reads per-process CLAUDE_CONFIG_DIR and preserves it on resume", function()
+  local api = {
+    process = function(_, b)
+      local pids = { b1 = 201, b2 = 202 }
+      return {
+        foreground = { pid = pids[b], name = "claude" },
+        child = { pid = 1, name = "zsh" },
+        ancestors = { { pid = 1, name = "zsh" } },
+      }
+    end,
+    env = function(pid, name)
+      if name == "CLAUDE_CONFIG_DIR" and (pid == 201 or pid == 202) then
+        return "/home/u/.claude-work"
+      end
+      return nil
+    end,
+    read = function(f)
+      return f == "/home/u/.claude-work/sessions/201.json" and '{"pid":201,"sessionId":"work-1"}' or nil
+    end,
+  }
+  local d = {
+    blocks = { "b1", "b2" },
+    spec = {
+      root = "/r",
+      servers = {},
+      tabs = {
+        {
+          name = "agents",
+          panes = {
+            { label = "a", cmd = "claude --dangerously-skip-permissions" },
+            { label = "b", cmd = "claude --dangerously-skip-permissions --resume work-2" },
+          },
+        },
+      },
+    },
+  }
+  local snap = stash.snapshot(api, "s", d, "/home/u/.claude")
+  eq(
+    snap.spec.tabs[1].panes[1].cmd,
+    "CLAUDE_CONFIG_DIR=/home/u/.claude-work claude --resume work-1 --dangerously-skip-permissions"
+  )
+  eq(
+    snap.spec.tabs[1].panes[2].cmd,
+    "CLAUDE_CONFIG_DIR=/home/u/.claude-work claude --dangerously-skip-permissions --resume work-2"
+  )
+end)
+
+test("capture resumes running agents without quitting them", function()
+  local wrote = false
+  local api = {
+    process = function(_, b)
+      local pids = { b1 = 301, b2 = 302, b4 = 304 }
+      if pids[b] == nil then
+        return { child = { pid = 1, name = "zsh" }, ancestors = {} }
+      end
+      return {
+        foreground = { pid = pids[b], name = b == "b2" and "codex" or "claude" },
+        child = { pid = 1, name = "zsh" },
+        ancestors = { { pid = 1, name = "zsh" } },
+      }
+    end,
+    env = function(pid, name)
+      return (pid == 301 and name == "CLAUDE_CONFIG_DIR") and "/home/u/.claude-work" or nil
+    end,
+    read = function(f)
+      if f == "/home/u/.claude/sessions/304.json" then
+        return '{"sessionId":"new-1"}'
+      end
+      return f == "/home/u/.claude-work/sessions/301.json" and '{"sessionId":"cap-1"}' or nil
+    end,
+    write = function()
+      wrote = true
+    end,
+  }
+  local d = {
+    blocks = { "b1", "b2", "b3", "b4" },
+    spec = {
+      tabs = {
+        {
+          name = "agents",
+          panes = {
+            { label = "a", cmd = "claude --dangerously-skip-permissions" },
+            { label = "b", cmd = "codex" },
+            { label = "c", cmd = "claude" },
+            { label = "d", cmd = "claude --resume old-1 --model opus" },
+          },
+        },
+      },
+    },
+  }
+  local panes = stash.resume_agents(api, "s", d, "/home/u/.claude").spec.tabs[1].panes
+  eq(panes[1].cmd, "CLAUDE_CONFIG_DIR=/home/u/.claude-work claude --resume cap-1 --dangerously-skip-permissions")
+  eq(panes[2].cmd, "codex resume --last", "codex left running, resumes its latest")
+  eq(panes[3].cmd, "claude", "a defined agent pane that isn't running stays as defined")
+  eq(panes[4].cmd, "claude --resume new-1 --model opus", "the conversation it is in now, not the one it started with")
+  eq(wrote, false, "nothing was interrupted")
 end)
 
 test("stash saves idle shells' screens and resumes with the workspace's hooks", function()

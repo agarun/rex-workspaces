@@ -84,17 +84,82 @@ local function last_match(text, pattern)
   return found
 end
 
-function M.conversation(api, sid, block_id, cmd, claude_dir)
+local function shell_quote(s)
+  if s:match("^[%w%-%._/]+$") then
+    return s
+  end
+  return "'" .. s:gsub("'", "'\\''") .. "'"
+end
+
+local function is_claude(cmd)
+  cmd = cmd or ""
+  local program = cmd:match('^("[^"]+")') or cmd:match("^(%S+)")
+  return program and program_name(program) == "claude"
+end
+
+local function claude_env_dir(api, sid, block_id, cmd)
+  if not (api.env and is_claude(cmd)) then
+    return nil
+  end
+  local pid = proc.pid(api, sid, block_id)
+  return pid and api.env(pid, "CLAUDE_CONFIG_DIR") or nil
+end
+
+function M.conversation(api, sid, block_id, cmd, claude_dir, may_quit)
   local name = agent_of(cmd)
   if name == "claude" then
     local pid = proc.pid(api, sid, block_id)
     local doc = pid and api.read(claude_dir .. "/sessions/" .. pid .. ".json")
     return doc and doc:match('"sessionId"%s*:%s*"([%w%-]+)"')
-  elseif name then
+  elseif name and may_quit then
     quit(api, sid, block_id)
     return last_match(api.text(sid, block_id), AGENTS[name].printed)
   end
   return nil
+end
+
+local function drop_resume(cmd)
+  local out = {}
+  local skip = false
+  for word in cmd:gmatch("%S+") do
+    if skip then
+      skip = false
+    elseif word == "--resume" or word == "-r" then
+      skip = true
+    elseif word ~= "--continue" and word ~= "-c" then
+      out[#out + 1] = word
+    end
+  end
+  return table.concat(out, " ")
+end
+
+function M.resume_pane(api, sid, block_id, cmd, claude_dir, may_quit)
+  local env_dir = claude_env_dir(api, sid, block_id, cmd)
+  if env_dir or is_claude(cmd) then
+    local id = M.conversation(api, sid, block_id, "claude", env_dir or claude_dir)
+    if id and agent_of(cmd) == nil and not cmd:match('^"') then
+      cmd = drop_resume(cmd)
+    end
+  end
+  cmd = M.resume_cmd(cmd, M.conversation(api, sid, block_id, cmd, env_dir or claude_dir, may_quit))
+  if env_dir and env_dir ~= claude_dir and not platform.windows then
+    cmd = "CLAUDE_CONFIG_DIR=" .. shell_quote(env_dir) .. " " .. cmd
+  end
+  return cmd
+end
+
+function M.resume_agents(api, sid, draft, claude_dir)
+  local n = 0
+  for _, t in ipairs(draft.spec.tabs) do
+    spec.each_pane(t.panes, function(p)
+      n = n + 1
+      local block_id = draft.blocks[n]
+      if p.cmd and block_id and proc.pid(api, sid, block_id) then
+        p.cmd = M.resume_pane(api, sid, block_id, p.cmd, claude_dir, false)
+      end
+    end)
+  end
+  return draft
 end
 
 local function file(dir, ws)
@@ -122,7 +187,7 @@ function M.snapshot(api, sid, draft, claude_dir)
       if p.cmd == nil then
         screens[tostring(n)] = not platform.windows and api.screen(sid, block_id) or nil
       else
-        p.cmd = M.resume_cmd(p.cmd, M.conversation(api, sid, block_id, p.cmd, claude_dir))
+        p.cmd = M.resume_pane(api, sid, block_id, p.cmd, claude_dir, true)
       end
     end)
   end

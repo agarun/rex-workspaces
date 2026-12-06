@@ -69,7 +69,7 @@ function M.start(api, L, ws, opts)
   end
   servers.add(api, L, sid, ws, missing, present)
   for _, it in ipairs(idle) do
-    api.write(sid, it.block_id, it.server.cmd .. "\n")
+    api.write(sid, it.block_id, layout.submit(it.server.cmd))
   end
   if created and ws.focus then
     focus_tab(api, sid, ws.focus)

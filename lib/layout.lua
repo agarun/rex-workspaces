@@ -5,8 +5,13 @@ M.DEFAULT_UI_BOUNDS = { 0.2, 0.15, 0.6, 0.7 }
 
 M.REPLAY = 'cat "$1"; rm -f "$1"; exec "${SHELL:-/bin/sh}" -l'
 
+function M.submit(cmd)
+  local text = cmd:gsub("\r\n", "\n"):gsub("\r", "\n"):gsub("\n+$", "")
+  return (text:gsub("\n", "\r")) .. "\r"
+end
+
 function M.block(L, p)
-  local options = { cwd = p.cwd, initial_input = p.cmd and (p.cmd .. "\n") or nil }
+  local options = { cwd = p.cwd, initial_input = p.cmd and M.submit(p.cmd) or nil }
   if p.replay then
     options.shell = "none"
     options.command = { "/bin/sh", "-c", M.REPLAY, "sh", p.replay }

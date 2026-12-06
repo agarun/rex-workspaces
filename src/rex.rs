@@ -43,11 +43,27 @@ fn action(name: &str, args: Value) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
+fn action_detached(name: &str, args: Value) -> Result<(), String> {
+    let mut child = Command::new("rex")
+        .args(["do", name, "--args", "-", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("cannot run rex: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(args.to_string().as_bytes())
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 pub fn list() -> Result<Value, String> {
     action("workspace_list", json!({}))
 }
 
-pub fn verb(verb: &str, name: &str, check: bool) -> Result<Value, String> {
+fn verb_args(verb: &str, name: &str, check: bool) -> Value {
     let mut args = json!({ "name": name });
     if verb != "open" {
         args["select"] = json!(false);
@@ -55,7 +71,15 @@ pub fn verb(verb: &str, name: &str, check: bool) -> Result<Value, String> {
     if check {
         args["check"] = json!(true);
     }
-    action(&format!("workspace_{verb}"), args)
+    args
+}
+
+pub fn verb(verb: &str, name: &str, check: bool) -> Result<Value, String> {
+    action(&format!("workspace_{verb}"), verb_args(verb, name, check))
+}
+
+pub fn verb_detached(verb: &str, name: &str, check: bool) -> Result<(), String> {
+    action_detached(&format!("workspace_{verb}"), verb_args(verb, name, check))
 }
 
 pub fn save(name: &str, spec: &Value, previous: Option<&str>) -> Result<Value, String> {

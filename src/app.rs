@@ -404,13 +404,20 @@ impl App {
         };
         let check = verb == "close" && self.confirm_close.as_deref() != Some(name.as_str());
         self.confirm_close = None;
-        self.busy = Some(format!("{running} {name}…"));
-        self.status = None;
-        self.spawn(Job::Verb {
-            verb: verb.into(),
-            name,
-            check,
-        });
+        if check {
+            self.busy = Some(format!("{running} {name}..."));
+            self.status = None;
+            self.spawn(Job::Verb {
+                verb: verb.into(),
+                name,
+                check,
+            });
+            return;
+        }
+        match crate::rex::verb_detached(verb, &name, check) {
+            Ok(()) => self.quit = true,
+            Err(e) => self.fail(e),
+        }
     }
 
     fn detect(&self, root: &str, name: &str) {

@@ -212,30 +212,8 @@ impl App {
                     ));
                     self.confirm_close = Some(name);
                 }
-                Ok(v) if verb == "open" && v["selected"] == json!(true) => self.quit = true,
-                Ok(_) if verb == "open" => {
-                    self.busy = None;
-                    let hint = "Turn on Remote Control in Rex settings to switch to it from here";
-                    self.status = Some((format!("{name} is open. {hint}."), false));
-                    self.refresh();
-                }
-                Ok(v) if v["message"].is_string() => {
-                    self.busy = None;
-                    let message = v["message"].as_str().unwrap_or_default().to_string();
-                    let warn = !v["forced"].as_array().is_none_or(Vec::is_empty);
-                    self.status = Some((message, warn));
-                    self.refresh();
-                }
                 Ok(_) => {
-                    self.busy = None;
-                    let past = match verb.as_str() {
-                        "stop" => "Stopped",
-                        "close" => "Closed",
-                        "restart" => "Restarted",
-                        _ => "Started",
-                    };
-                    self.status = Some((format!("{past} {name}"), false));
-                    self.refresh();
+                    self.quit = true;
                 }
                 Err(e) => self.fail(e),
             },
@@ -404,20 +382,13 @@ impl App {
         };
         let check = verb == "close" && self.confirm_close.as_deref() != Some(name.as_str());
         self.confirm_close = None;
-        if check {
-            self.busy = Some(format!("{running} {name}..."));
-            self.status = None;
-            self.spawn(Job::Verb {
-                verb: verb.into(),
-                name,
-                check,
-            });
-            return;
-        }
-        match crate::rex::verb_detached(verb, &name, check) {
-            Ok(()) => self.quit = true,
-            Err(e) => self.fail(e),
-        }
+        self.busy = Some(format!("{running} {name}..."));
+        self.status = None;
+        self.spawn(Job::Verb {
+            verb: verb.into(),
+            name,
+            check,
+        });
     }
 
     fn detect(&self, root: &str, name: &str) {

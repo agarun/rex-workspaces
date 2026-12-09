@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.4
+
+### Fixed
+
+- Pane and server commands are now submitted with a carriage return (`\r`) instead of `\n`, fixing commands sitting unsubmitted at the prompt on Windows PowerShell / ConPTY (thanks @ericsim001, #9).
+
 ## 0.3.3
 
 ### Changed

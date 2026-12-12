@@ -3,17 +3,17 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn run(args: &[&str], input: Option<&str>) -> Result<String, String> {
-    let mut child = Command::new("rex")
-        .args(args)
+    let mut cmd = Command::new("rex");
+    cmd.args(args)
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("cannot run rex: {e}"))?;
+        .stderr(Stdio::piped());
+    crate::quiet::hide(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| format!("cannot run rex: {e}"))?;
     if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
         stdin
             .write_all(text.as_bytes())

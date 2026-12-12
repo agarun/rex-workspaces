@@ -428,13 +428,15 @@ impl App {
         };
         let raw = ws["spec"].clone();
         let spec = if raw.is_object() { raw } else { json!({}) };
-        let root = spec::text(&spec, "/root");
         let session = ws["session_id"].as_str().map(String::from);
         self.fit_window("edit");
         let mut ed = Editor::new(name.into(), Some(name.into()), spec);
         ed.session = session;
+        // No detect here: it runs PowerShell through the Rex server, which has
+        // no console, so Windows flashes a console window on every edit.
+        // Commands can still be typed by hand; detection stays on new/capture.
+        ed.detecting = false;
         self.screen = Screen::Edit(Box::new(ed));
-        self.detect(&root, name);
     }
 
     fn names(&self) -> Vec<String> {

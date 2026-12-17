@@ -188,33 +188,24 @@ local function cmd_program(cmd)
 end
 
 local function known_panes(ws)
-  local by_tab, shared_tab = {}, {}
+  local by_tab = {}
   local global, shared_global = {}, {}
   if ws then
     for _, t in ipairs(ws.tabs) do
-      local panes, shared = {}, {}
+      local list = {}
       each_leaf(t.panes, function(p)
-        if panes[p.label] then
-          shared[p.label] = true
-        end
-        panes[p.label] = p
+        list[#list + 1] = p
         if global[p.label] then
           shared_global[p.label] = true
         end
         global[p.label] = p
       end)
-      if by_tab[t.name] then
-        shared_tab[t.name] = true
+      if by_tab[t.name] == nil then
+        by_tab[t.name] = list
       else
-        for label in pairs(shared) do
-          panes[label] = nil
-        end
-        by_tab[t.name] = panes
+        by_tab[t.name] = false
       end
     end
-  end
-  for name in pairs(shared_tab) do
-    by_tab[name] = nil
   end
   for label in pairs(shared_global) do
     global[label] = nil
@@ -240,10 +231,10 @@ function M.session(api, sid, opts)
   local known, known_global = known_panes(ws)
   local claimed = {}
   for _, w in ipairs(view.windows or {}) do
-    local tab = known[w.label]
-    if tab then
-      for label in pairs(tab) do
-        claimed[label] = true
+    local defs = known[w.label]
+    if defs then
+      for _, d in ipairs(defs) do
+        claimed[d.label] = true
       end
     end
   end
@@ -280,22 +271,77 @@ function M.session(api, sid, opts)
     return api.pwd(sid, block_id) or proc.cwd(api, sid, block_id)
   end
 
-  local tab_known, use_global = {}, false
+  local leaves, global_used = {}, {}
+
+  -- Give each stored pane def to at most one live pane. A label that appears
+  -- once on each side pairs directly. When a label repeats, pair in order only
+  -- if nothing in that group runs a readable command; otherwise trust what
+  -- runs now, so a def is never copied onto several panes.
+  local function assign(defs, use_global)
+    local stored, live = {}, {}
+    for _, d in ipairs(defs or {}) do
+      stored[d.label] = stored[d.label] or {}
+      table.insert(stored[d.label], d)
+    end
+    for _, p in ipairs(leaves) do
+      live[p.label] = live[p.label] or {}
+      table.insert(live[p.label], p)
+    end
+    for label, ps in pairs(live) do
+      local ds = stored[label] or {}
+      local gdef
+      if #ds == 0 and use_global and not claimed[label] and not global_used[label] and #ps == 1 then
+        gdef = known_global[label]
+      end
+      if #ds == 1 and #ps == 1 then
+        local d = ds[1]
+        ps[1].stop = d.stop
+        if opts.live then
+          ps[1].cmd = running(block_of[ps[1]], d.cmd) or d.cmd
+        else
+          ps[1].cmd = d.cmd or running(block_of[ps[1]])
+        end
+      elseif gdef then
+        global_used[label] = true
+        ps[1].stop = gdef.stop
+        if opts.live then
+          ps[1].cmd = running(block_of[ps[1]], gdef.cmd) or gdef.cmd
+        else
+          ps[1].cmd = gdef.cmd or running(block_of[ps[1]])
+        end
+      elseif #ds > 0 then
+        local cmds, readable = {}, false
+        for i = 1, #ps do
+          cmds[i] = running(block_of[ps[i]], ds[i] and ds[i].cmd)
+          readable = readable or cmds[i] ~= nil
+        end
+        if readable then
+          for i = 1, #ps do
+            ps[i].cmd = cmds[i]
+          end
+        else
+          for i = 1, math.min(#ds, #ps) do
+            ps[i].cmd = ds[i].cmd
+            ps[i].stop = ds[i].stop
+          end
+        end
+      else
+        for i = 1, #ps do
+          ps[i].cmd = running(block_of[ps[i]])
+        end
+      end
+    end
+  end
+
   local function leaf(block_id)
     if server_blocks[block_id] then
       return nil
     end
     local b = blocks[block_id] or {}
     local label = (b.label and b.label ~= "") and b.label or "shell"
-    local def = tab_known[label] or (use_global and not claimed[label] and known_global[label]) or {}
-    local cmd
-    if opts.live then
-      cmd = running(block_id, def.cmd) or def.cmd
-    else
-      cmd = def.cmd or running(block_id)
-    end
-    local p = { label = label, cmd = cmd, cwd = cwd_of(block_id), stop = def.stop }
+    local p = { label = label, cwd = cwd_of(block_id) }
     block_of[p] = block_id
+    leaves[#leaves + 1] = p
     return p
   end
 
@@ -329,10 +375,11 @@ function M.session(api, sid, opts)
         tiled = layer
       end
     end
-    tab_known = known[w.label] or {}
-    use_global = known[w.label] == nil
+    leaves = {}
+    local defs = known[w.label]
     local node = tiled and M.grids(M.tree(tiled.layout, leaf))
     if node then
+      assign(defs, defs == nil)
       tabs[#tabs + 1] = {
         name = w.label,
         split = node.panes and node.split or nil,

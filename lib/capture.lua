@@ -168,23 +168,42 @@ local function known_servers(api, sid, ws, raw)
   return by_block, specs
 end
 
+local AGENT_PROGRAMS = { claude = true, codex = true, opencode = true }
+
+local function cmd_program(cmd)
+  if type(cmd) ~= "string" then
+    return nil
+  end
+  local first = cmd:match('^"([^"]+)"') or cmd:match("^(%S+)")
+  local base = first and path.basename(path.normalize(first))
+  return base and base:lower():gsub("%.exe$", ""):gsub("%.cmd$", "") or nil
+end
+
 local function known_panes(ws)
-  -- Index stored-spec pane defs by tab name and by tab position. The live
-  -- command line is not always readable on Windows, so capture falls back to
-  -- the stored def's cmd/stop. Matching by tab keeps those details attached to
-  -- the right pane when windows are added, removed, or reordered.
-  local by_name, by_index = {}, {}
+  local by_tab, shared_tab = {}, {}
   if ws then
-    for i, t in ipairs(ws.tabs) do
-      local list = {}
-      each_leaf(t.panes, function(p)
-        list[#list + 1] = p
-      end)
-      by_name[t.name] = list
-      by_index[i] = list
+    for _, t in ipairs(ws.tabs) do
+      if by_tab[t.name] then
+        shared_tab[t.name] = true
+      else
+        local panes, shared = {}, {}
+        each_leaf(t.panes, function(p)
+          if panes[p.label] then
+            shared[p.label] = true
+          end
+          panes[p.label] = p
+        end)
+        for label in pairs(shared) do
+          panes[label] = nil
+        end
+        by_tab[t.name] = panes
+      end
     end
   end
-  return by_name, by_index
+  for name in pairs(shared_tab) do
+    by_tab[name] = nil
+  end
+  return by_tab
 end
 
 local function unique(label, taken)
@@ -202,14 +221,13 @@ function M.session(api, sid, opts)
   local name = spec.default_name(view.label or opts.label, opts.home, opts.taken)
   local ws = opts.ws
   local server_blocks, server_specs = known_servers(api, sid, ws, opts.raw)
-  local known_by_name, known_by_index = known_panes(ws)
+  local known = known_panes(ws)
   local block_of = {}
   local skip = opts.skip or {}
   local blocks, unreadable, ran, skipped = {}, 0, 0, {}
-  local server_labels, server_cmd, floats = {}, {}, {}
+  local server_labels, floats = {}, {}
   for _, s in ipairs(server_specs) do
     server_labels[s.label] = true
-    server_cmd[s.label] = s.cmd
   end
 
   for _, w in ipairs(view.windows or {}) do
@@ -220,11 +238,9 @@ function M.session(api, sid, opts)
     end
   end
 
-  -- Named agents can be rebuilt from the foreground program name alone.
-  local AGENT_PROGRAMS = { claude = true, codex = true, opencode = true }
   local function running(block_id, fallback)
     local cmd, busy, program = proc.command(api, sid, block_id)
-    if cmd == nil and AGENT_PROGRAMS[program] then
+    if cmd == nil and AGENT_PROGRAMS[program] and cmd_program(fallback) ~= program then
       cmd = program
     end
     if cmd then
@@ -239,19 +255,27 @@ function M.session(api, sid, opts)
     return api.pwd(sid, block_id) or proc.cwd(api, sid, block_id)
   end
 
+  local tab_known = {}
   local function leaf(block_id)
     if server_blocks[block_id] then
       return nil
     end
     local b = blocks[block_id] or {}
     local label = (b.label and b.label ~= "") and b.label or "shell"
-    local p = { label = label, cwd = cwd_of(block_id) }
+    local def = tab_known[label] or {}
+    local cmd
+    if opts.live then
+      cmd = running(block_id, def.cmd) or def.cmd
+    else
+      cmd = def.cmd or running(block_id)
+    end
+    local p = { label = label, cmd = cmd, cwd = cwd_of(block_id), stop = def.stop }
     block_of[p] = block_id
     return p
   end
 
   local function float(layer, b)
-    local cmd = running(b.block_id, server_cmd[b.label]) or server_cmd[b.label]
+    local cmd = running(b.block_id)
     if cmd == nil then
       skipped[#skipped + 1] = b.label or "pane"
       return
@@ -280,26 +304,9 @@ function M.session(api, sid, opts)
         tiled = layer
       end
     end
+    tab_known = known[w.label] or {}
     local node = tiled and M.grids(M.tree(tiled.layout, leaf))
     if node then
-      local defs = known_by_name[w.label] or known_by_index[#tabs + 1] or {}
-      local i = 0
-      each_leaf(node.panes or { node }, function(p)
-        i = i + 1
-        local def = defs[i] or {}
-        if def.cmd == nil and server_cmd[p.label] then
-          def = { cmd = server_cmd[p.label], stop = def.stop }
-        end
-        local block_id = block_of[p]
-        local cmd
-        if opts.live then
-          cmd = running(block_id, def.cmd) or def.cmd
-        else
-          cmd = def.cmd or running(block_id, def.cmd)
-        end
-        p.cmd = cmd
-        p.stop = def.stop
-      end)
       tabs[#tabs + 1] = {
         name = w.label,
         split = node.panes and node.split or nil,

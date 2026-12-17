@@ -4,7 +4,6 @@ mod editor;
 mod install;
 mod list;
 mod picker;
-mod quiet;
 mod rex;
 mod spec;
 mod theme;

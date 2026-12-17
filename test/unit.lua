@@ -731,7 +731,7 @@ test("command reads a running program's arguments, not an idle shell's", functio
     asked[#asked + 1] = pid
     return pid == 9 and "node server.js" or nil
   end
-  eq({ proc.command(api, "s", "b1") }, { "node server.js", true })
+  eq({ proc.command(api, "s", "b1") }, { "node server.js", true, "node" })
   eq({ proc.command(api, "s", "b2") }, { nil, false })
   eq(asked, { 9 }, "idle shells are not looked up")
 end)
@@ -1251,6 +1251,90 @@ test("capture reads panes that share a label from what runs in them", function()
   local panes = capture.session(api, "s1", { home = HOME, root = "/r", ws = ws }).spec.tabs[1].panes
   eq(panes[1].cmd, nil, "an idle pane doesn't take another pane's command")
   eq(panes[2].cmd, "opencode")
+end)
+
+test("capture keeps stored pane defs scoped to their tab and recovers agents without args", function()
+  local windows = {
+    {
+      window_id = "w1",
+      label = "api",
+      layers = {
+        {
+          kind = "tiled",
+          blocks = { { block_id = "b1", label = "shell" }, { block_id = "b2", label = "agent" } },
+          layout = split("horizontal", leaf("b1"), leaf("b2")),
+        },
+      },
+    },
+    {
+      window_id = "w2",
+      label = "web",
+      layers = {
+        {
+          kind = "tiled",
+          blocks = { { block_id = "b3", label = "shell" } },
+          layout = leaf("b3"),
+        },
+      },
+    },
+    {
+      window_id = "w3",
+      label = "extra",
+      layers = {
+        {
+          kind = "tiled",
+          blocks = { { block_id = "b4", label = "shell" } },
+          layout = leaf("b4"),
+        },
+      },
+    },
+  }
+  local api = fake({ windows = windows })
+  api.view = function()
+    return { label = "app", active_window_id = "w1", windows = windows }
+  end
+  api.pwd = function()
+    return "/r"
+  end
+  api.args = function()
+    return nil
+  end
+  api.process = function(_, b)
+    if b == "b2" then
+      return { foreground = { name = "claude.exe", pid = 9 } }
+    end
+    if b == "b3" then
+      return { foreground = { name = "node.exe", pid = 8 } }
+    end
+    return { foreground = { name = "pwsh.exe", pid = 2 } }
+  end
+  local ws = ws_of({
+    root = "/r",
+    tabs = {
+      { name = "api", panes = { { label = "shell", cmd = "pytest", stop = "leave" }, { label = "agent" } } },
+      { name = "web", panes = { { label = "shell", cmd = "pnpm dev" } } },
+    },
+  })
+  local d = capture.session(api, "s1", { home = HOME, root = "/r", ws = ws })
+  eq(d.spec.tabs[1].panes[1], { label = "shell", cmd = "pytest", stop = "leave" })
+  eq(d.spec.tabs[1].panes[2], { label = "agent", cmd = "claude" }, "recovers agent from foreground name")
+  eq(d.spec.tabs[2].panes[1], { label = "shell", cmd = "pnpm dev" })
+  eq(d.spec.tabs[3].panes[1], { label = "shell" }, "new tab does not inherit another tab's command")
+
+  local live = capture.session(api, "s1", { home = HOME, root = "/r", ws = ws, live = true })
+  eq(live.spec.tabs[2].panes[1].cmd, "pnpm dev", "live falls back to stored cmd when args unreadable")
+  for _, note in ipairs(live.notes) do
+    assert(not note:find("could not be read", 1, true), "no unreadable note when fallback cmd exists")
+  end
+
+  local ws_flags = ws_of({
+    root = "/r",
+    tabs = {
+      { name = "api", panes = { { label = "shell" }, { label = "agent", cmd = "claude --model opus" } } },
+    },
+  })
+  local flagged = capture.session(api, "s1", { home = HOME, root = "/r", ws = ws_flags, live = true })
+  eq(flagged.spec.tabs[1].panes[2].cmd, "claude --model opus", "keeps stored agent flags when args unreadable")
 end)
 
 test("pause walks each pane's tree, parents first, own processes only", function()

@@ -81,7 +81,7 @@ fn make_link(module: &Path, at: &Path) -> std::io::Result<()> {
     );
     let mut cmd = Command::new("powershell.exe");
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-    crate::quiet::hide(&mut cmd);
+    crate::rex::no_window(&mut cmd);
     let out = cmd.output()?;
     if out.status.success() {
         return Ok(());
@@ -179,7 +179,7 @@ fn add_example(module: &Path, conf: &Path) -> Result<(), String> {
 fn rex(args: &[&str]) -> Result<(), String> {
     let mut cmd = Command::new("rex");
     cmd.args(args);
-    crate::quiet::hide(&mut cmd);
+    crate::rex::no_window(&mut cmd);
     let out = cmd.output().map_err(|e| format!("cannot run rex: {e}"))?;
     if out.status.success() {
         return Ok(());
@@ -234,11 +234,10 @@ fn windows_side(module: &Path, install: bool) {
         "$env:REX_WORKSPACES_VERSION = '{version}'; $env:REX_WORKSPACES_NO_EXAMPLE = '1'; irm https://raw.githubusercontent.com/{REPO}/{version}/install.ps1 | iex"
     );
     let ps = |script: &str| {
-        let mut cmd = Command::new("powershell.exe");
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .stdin(std::process::Stdio::null());
-        crate::quiet::hide(&mut cmd);
-        cmd.status()
+        Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .stdin(std::process::Stdio::null())
+            .status()
     };
     let has_rex =
         "if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'Superlogical\\Rex'))) { exit 1 }";

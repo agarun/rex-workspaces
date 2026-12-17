@@ -1,5 +1,5 @@
 use crate::cache;
-use crate::editor::{Browse, Editor};
+use crate::editor::{Activate, Browse, Editor};
 use crate::list;
 use crate::picker::{self, Picker};
 use crate::rex;
@@ -315,7 +315,13 @@ impl App {
                     return;
                 }
                 ed.detecting = false;
-                let Ok(v) = result else { return };
+                let Ok(v) = result else {
+                    if ed.suggesting {
+                        ed.explain_suggestions();
+                    }
+                    return;
+                };
+                ed.detected_root = Some(root);
                 ed.detected = v["commands"].as_array().cloned().unwrap_or_default();
                 if ed.suggesting {
                     ed.explain_suggestions();
@@ -413,12 +419,40 @@ impl App {
         });
     }
 
-    fn detect(&self, root: &str, name: &str) {
+    fn detect(&mut self, root: &str, name: &str) {
+        if let Screen::Edit(ed) = &mut self.screen {
+            ed.detecting = true;
+        }
         let root = spec::expand(if root.is_empty() { "~" } else { root }, &self.home);
         self.spawn(Job::Detect {
             root,
             name: name.into(),
         });
+    }
+
+    fn maybe_detect(&mut self) {
+        let Screen::Edit(ed) = &mut self.screen else {
+            return;
+        };
+        if !ed.suggesting || ed.detecting {
+            return;
+        }
+        let root = spec::expand(&non_empty(ed.value("/root"), "~"), &self.home);
+        if ed.detected_root.as_deref() == Some(root.as_str()) {
+            return;
+        }
+        ed.detecting = true;
+        ed.explain_suggestions();
+        let name = ed.name.clone();
+        self.detect(&root, &name);
+    }
+
+    fn apply_activate(&mut self, act: Activate) {
+        match act {
+            Activate::Pick => self.open_picker(),
+            Activate::Suggest => self.maybe_detect(),
+            Activate::None => {}
+        }
     }
 
     fn open_editor(&mut self, name: &str) {
@@ -432,10 +466,6 @@ impl App {
         self.fit_window("edit");
         let mut ed = Editor::new(name.into(), Some(name.into()), spec);
         ed.session = session;
-        // No detect here: it runs PowerShell through the Rex server, which has
-        // no console, so Windows flashes a console window on every edit.
-        // Commands can still be typed by hand; detection stays on new/capture.
-        ed.detecting = false;
         self.screen = Screen::Edit(Box::new(ed));
     }
 
@@ -488,7 +518,6 @@ impl App {
         } else {
             json!({})
         };
-        let root = spec::text(&spec, "/root");
         if matches!(self.screen, Screen::List) && self.loaded {
             self.fit_window("edit");
         }
@@ -496,7 +525,6 @@ impl App {
         ed.fresh = false;
         ed.message = Some((capture_message(v), false));
         self.screen = Screen::Edit(Box::new(ed));
-        self.detect(&root, &name);
     }
 
     fn save(&mut self) {
@@ -579,17 +607,13 @@ impl App {
             return;
         };
         ed.set_text(&picker.ptr, value.clone(), false);
-        if picker.ptr == "/root" {
-            if ed.previous.is_none() {
-                ed.name = PathBuf::from(&value)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                ed.fresh = true;
-                ed.spec = json!({ "root": value });
-            }
-            ed.detecting = true;
-            ed.suggesting = false;
+        if picker.ptr == "/root" && ed.previous.is_none() {
+            ed.name = PathBuf::from(&value)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            ed.fresh = true;
+            ed.spec = json!({ "root": value });
             let name = ed.name.clone();
             self.detect(&value, &name);
         }
@@ -831,14 +855,12 @@ impl App {
             KeyCode::Backspace => ed.backspace(),
             KeyCode::Delete => ed.delete(),
             KeyCode::Enter => {
-                if ed.activate() {
-                    self.open_picker();
-                }
+                let act = ed.activate();
+                self.apply_activate(act);
             }
             KeyCode::Char(' ') if !text => {
-                if ed.activate() {
-                    self.open_picker();
-                }
+                let act = ed.activate();
+                self.apply_activate(act);
             }
             KeyCode::Char(c) if !ctrl => ed.type_char(c),
             _ => {}
@@ -904,8 +926,9 @@ impl App {
             (Screen::Edit(ed), Target::Row(i)) => {
                 ed.focus_at(i);
                 ed.recording = ed.on_shortcut();
-                if !ed.focused_is_text() && ed.activate() {
-                    self.open_picker();
+                if !ed.focused_is_text() {
+                    let act = ed.activate();
+                    self.apply_activate(act);
                 }
             }
             (Screen::Edit(ed), Target::Browse(i)) => {
@@ -1201,5 +1224,39 @@ mod tests {
             capture_message(&json!({})),
             "Check the name, tabs and panes, then save."
         );
+    }
+
+    #[test]
+    fn open_editor_defers_detect_until_suggestions_requested() {
+        let mut app = App::new(Start::List);
+        app.apply_list(&sample());
+        app.open_editor("one");
+        let Screen::Edit(ed) = &mut app.screen else {
+            panic!()
+        };
+        assert!(!ed.detecting);
+        assert!(!ed.suggesting);
+        let suggest = ed
+            .rows()
+            .iter()
+            .position(|r| r.label == "See suggestions")
+            .unwrap();
+        ed.focus_at(suggest);
+        let act = ed.activate();
+        assert_eq!(act, Activate::Suggest);
+        app.apply_activate(act);
+        let Screen::Edit(ed) = &mut app.screen else {
+            panic!()
+        };
+        assert!(ed.suggesting);
+        assert!(ed.detecting);
+        assert_eq!(
+            ed.message.as_ref().map(|(m, _)| m.as_str()),
+            Some("Still looking in this folder…")
+        );
+        ed.set_text("/root", "/other".into(), false);
+        assert!(!ed.detecting);
+        assert!(!ed.suggesting);
+        assert!(ed.detected_root.is_none());
     }
 }

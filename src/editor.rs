@@ -12,6 +12,13 @@ use serde_json::{json, Value};
 
 const LABEL_WIDTH: usize = 20;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Activate {
+    None,
+    Pick,
+    Suggest,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Browse {
     Root,
@@ -164,6 +171,7 @@ pub struct Editor {
     pub cursor: usize,
     pub scroll: usize,
     pub detected: Vec<Value>,
+    pub detected_root: Option<String>,
     pub detecting: bool,
     pub suggesting: bool,
     pub message: Option<(String, bool)>,
@@ -187,7 +195,8 @@ impl Editor {
             cursor: 0,
             scroll: 0,
             detected: Vec::new(),
-            detecting: true,
+            detected_root: None,
+            detecting: false,
             suggesting: false,
             message: None,
             fresh,
@@ -441,6 +450,12 @@ impl Editor {
             Some(json!(value))
         };
         spec::set(&mut self.spec, ptr, v);
+        if ptr == "/root" {
+            self.suggesting = false;
+            self.detecting = false;
+            self.detected_root = None;
+            self.detected.clear();
+        }
     }
 
     fn focused_text(&self) -> Option<(String, bool)> {
@@ -585,10 +600,10 @@ impl Editor {
         }
     }
 
-    pub fn activate(&mut self) -> bool {
+    pub fn activate(&mut self) -> Activate {
         let rows = self.rows();
         let Some(row) = rows.get(self.focus) else {
-            return false;
+            return Activate::None;
         };
         match &row.kind {
             Kind::Toggle { ptr, default } => {
@@ -604,15 +619,21 @@ impl Editor {
                 );
             }
             Kind::Choice { .. } => self.cycle(1),
-            Kind::Action(act) => self.run(act.clone()),
+            Kind::Action(act) => {
+                let suggest = matches!(act, Act::Suggest);
+                self.run(act.clone());
+                if suggest {
+                    return Activate::Suggest;
+                }
+            }
             Kind::Text {
                 browse: Some(_), ..
-            } => return true,
+            } => return Activate::Pick,
             Kind::Text { ptr, .. } if ptr == SHORTCUT => self.recording = true,
             Kind::Text { .. } => self.focus_row(1),
             Kind::Header | Kind::Spacer => {}
         }
-        false
+        Activate::None
     }
 
     pub fn on_shortcut(&self) -> bool {

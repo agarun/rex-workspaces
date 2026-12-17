@@ -168,22 +168,42 @@ local function known_servers(api, sid, ws, raw)
   return by_block, specs
 end
 
+local AGENT_PROGRAMS = { claude = true, codex = true, opencode = true }
+
+local function cmd_program(cmd)
+  if type(cmd) ~= "string" then
+    return nil
+  end
+  local first = cmd:match('^"([^"]+)"') or cmd:match("^(%S+)")
+  local base = first and path.basename(path.normalize(first))
+  return base and base:lower():gsub("%.exe$", ""):gsub("%.cmd$", "") or nil
+end
+
 local function known_panes(ws)
-  local panes, shared = {}, {}
+  local by_tab, shared_tab = {}, {}
   if ws then
     for _, t in ipairs(ws.tabs) do
-      each_leaf(t.panes, function(p)
-        if panes[p.label] then
-          shared[p.label] = true
+      if by_tab[t.name] then
+        shared_tab[t.name] = true
+      else
+        local panes, shared = {}, {}
+        each_leaf(t.panes, function(p)
+          if panes[p.label] then
+            shared[p.label] = true
+          end
+          panes[p.label] = p
+        end)
+        for label in pairs(shared) do
+          panes[label] = nil
         end
-        panes[p.label] = p
-      end)
+        by_tab[t.name] = panes
+      end
     end
   end
-  for label in pairs(shared) do
-    panes[label] = nil
+  for name in pairs(shared_tab) do
+    by_tab[name] = nil
   end
-  return panes
+  return by_tab
 end
 
 local function unique(label, taken)
@@ -218,11 +238,14 @@ function M.session(api, sid, opts)
     end
   end
 
-  local function running(block_id)
-    local cmd, busy = proc.command(api, sid, block_id)
+  local function running(block_id, fallback)
+    local cmd, busy, program = proc.command(api, sid, block_id)
+    if cmd == nil and AGENT_PROGRAMS[program] and cmd_program(fallback) ~= program then
+      cmd = program
+    end
     if cmd then
       ran = ran + 1
-    elseif busy then
+    elseif busy and fallback == nil then
       unreadable = unreadable + 1
     end
     return cmd
@@ -232,16 +255,17 @@ function M.session(api, sid, opts)
     return api.pwd(sid, block_id) or proc.cwd(api, sid, block_id)
   end
 
+  local tab_known = {}
   local function leaf(block_id)
     if server_blocks[block_id] then
       return nil
     end
     local b = blocks[block_id] or {}
     local label = (b.label and b.label ~= "") and b.label or "shell"
-    local def = known[label] or {}
+    local def = tab_known[label] or {}
     local cmd
     if opts.live then
-      cmd = running(block_id) or def.cmd
+      cmd = running(block_id, def.cmd) or def.cmd
     else
       cmd = def.cmd or running(block_id)
     end
@@ -280,6 +304,7 @@ function M.session(api, sid, opts)
         tiled = layer
       end
     end
+    tab_known = known[w.label] or {}
     local node = tiled and M.grids(M.tree(tiled.layout, leaf))
     if node then
       tabs[#tabs + 1] = {

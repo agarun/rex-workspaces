@@ -44,6 +44,12 @@ local function read(api, sid, block_id)
   return p, chain, depth
 end
 
+local function program_name(p)
+  local name = p and p.foreground and p.foreground.name or ""
+  name = name:gsub("^%-", ""):lower():gsub("%.exe$", "")
+  return name ~= "" and name or nil
+end
+
 local function busy(p, depth)
   if p == nil then
     return false
@@ -51,8 +57,7 @@ local function busy(p, depth)
   if depth then
     return depth > 1
   end
-  local name = (p.foreground.name or ""):gsub("^%-", ""):lower():gsub("%.exe$", "")
-  return not SHELLS[name]
+  return not SHELLS[program_name(p) or ""]
 end
 
 function M.is_busy(api, sid, block_id)
@@ -65,7 +70,7 @@ function M.command(api, sid, block_id)
   if not busy(p, depth) then
     return nil, false
   end
-  return p.foreground.pid and api.args(p.foreground.pid), true
+  return p.foreground.pid and api.args(p.foreground.pid), true, program_name(p)
 end
 
 function M.pid(api, sid, block_id)

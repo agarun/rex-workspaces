@@ -79,9 +79,10 @@ fn make_link(module: &Path, at: &Path) -> std::io::Result<()> {
         quote(at),
         quote(module)
     );
-    let out = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .output()?;
+    let mut cmd = Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    crate::rex::no_window(&mut cmd);
+    let out = cmd.output()?;
     if out.status.success() {
         return Ok(());
     }
@@ -176,10 +177,10 @@ fn add_example(module: &Path, conf: &Path) -> Result<(), String> {
 }
 
 fn rex(args: &[&str]) -> Result<(), String> {
-    let out = Command::new("rex")
-        .args(args)
-        .output()
-        .map_err(|e| format!("cannot run rex: {e}"))?;
+    let mut cmd = Command::new("rex");
+    cmd.args(args);
+    crate::rex::no_window(&mut cmd);
+    let out = cmd.output().map_err(|e| format!("cannot run rex: {e}"))?;
     if out.status.success() {
         return Ok(());
     }

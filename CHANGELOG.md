@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.5
+
+### Added
+
+- New workspaces can now be saved to a custom `.json` file via the **File** field in the editor (or `file` arg on `workspace_save`). Browsing starts in `~/.config/rex/workspaces/` or the first configured `folders` entry, and missing parent directories are created automatically (#8).
+
+### Fixed
+
+- Spawned `rex` and `powershell.exe` commands on Windows now use `CREATE_NO_WINDOW`, stopping console window flashes from the workspaces window (thanks @ericsim001, #10).
+- Command detection in the edit form is now lazy — pressing `e` or `w` no longer spawns `find` / PowerShell until **See suggestions** is clicked (thanks @ericsim001, #10).
+- Session capture scopes stored pane definitions per tab name instead of globally, recovers `claude` / `codex` / `opencode` from foreground process names when command-line args cannot be read on Windows (preserving stored agent flags in live capture), and avoids misleading unreadable-command notes when a stored fallback exists (thanks @ericsim001, #10).
+
 ## 0.3.4
 
 ### Fixed

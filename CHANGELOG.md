@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.6
+
+### Fixed
+
+- Custom workspace file targets are now validated against loaded workspace folders/files, and non-workspace JSON files (or name collisions in the target file) are rejected instead of being overwritten.
+- File picker now opens directly in a not-yet-created `workspaces/` folder (and falls back to cached/default `workspaces/` on `new`/`capture`), and pressing `Space` on a highlighted `.json` file selects it.
+- Editor focus now stays on the same row when saving a new workspace or duplicating an existing one.
+- Session capture falls back to unclaimed workspace-unique pane definitions when a tab has been renamed, and preserves env-prefixed agent commands (e.g. `CLAUDE_CONFIG_DIR=... claude ...`) when command-line args cannot be read.
+
 ## 0.3.5
 
 ### Added

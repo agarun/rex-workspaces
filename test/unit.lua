@@ -1372,6 +1372,94 @@ test("capture keeps stored pane defs scoped to their tab and recovers agents wit
   )
 end)
 
+test("capture pairs repeated labels in order only when nothing runs readably", function()
+  local function chain(ids)
+    local node = leaf(ids[1])
+    for i = 2, #ids do
+      node = split("horizontal", node, leaf(ids[i]))
+    end
+    return node
+  end
+
+  local function cap(labels, stored, foreground)
+    local blocks, ids = {}, {}
+    for i, label in ipairs(labels) do
+      blocks[i] = { block_id = "b" .. i, label = label }
+      ids[i] = "b" .. i
+    end
+    local windows = {
+      { window_id = "w1", label = "main", layers = { { kind = "tiled", blocks = blocks, layout = chain(ids) } } },
+    }
+    local api = fake({ windows = windows })
+    api.view = function()
+      return { label = "app", active_window_id = "w1", windows = windows }
+    end
+    api.pwd = function()
+      return "/r"
+    end
+    api.args = function()
+      return nil
+    end
+    api.process = function(_, b)
+      return { foreground = { name = foreground and foreground[b] or "pwsh.exe", pid = 2 } }
+    end
+    local ws = ws_of({ root = "/r", tabs = { { name = "main", panes = stored } } })
+    return capture.session(api, "s1", { home = HOME, root = "/r", ws = ws }).spec.tabs[1].panes
+  end
+
+  local panes = cap({ "shell", "shell" }, {
+    { label = "shell", cmd = "first", stop = "leave" },
+    { label = "shell", cmd = "second" },
+  })
+  eq(panes[1].cmd, "first", "first unreadable pane")
+  eq(panes[2].cmd, "second", "second unreadable pane")
+  eq(panes[1].stop, "leave")
+  eq(panes[2].stop, nil)
+
+  panes = cap({ "shell", "shell" }, { { label = "shell", cmd = "only" } })
+  eq(panes[1].cmd, "only")
+  eq(panes[2].cmd, nil, "a stored def is used once")
+
+  panes = cap({ "shell", "shell" }, {
+    { label = "shell", cmd = "first" },
+    { label = "shell", cmd = "second" },
+  }, { b2 = "opencode" })
+  eq(panes[1].cmd, nil, "a readable sibling does not give an idle pane a def")
+  eq(panes[2].cmd, "opencode", "readable commands win over stored defs")
+end)
+
+test("capture uses a global pane def once across renamed tabs", function()
+  local windows = {
+    {
+      window_id = "w1",
+      label = "a",
+      layers = { { kind = "tiled", blocks = { { block_id = "b1", label = "shell" } }, layout = leaf("b1") } },
+    },
+    {
+      window_id = "w2",
+      label = "b",
+      layers = { { kind = "tiled", blocks = { { block_id = "b2", label = "shell" } }, layout = leaf("b2") } },
+    },
+  }
+  local api = fake({ windows = windows })
+  api.view = function()
+    return { label = "app", active_window_id = "w1", windows = windows }
+  end
+  api.pwd = function()
+    return "/r"
+  end
+  api.args = function()
+    return nil
+  end
+  api.process = function()
+    return { foreground = { name = "pwsh.exe", pid = 2 } }
+  end
+  local ws = ws_of({ root = "/r", tabs = { { name = "old", panes = { { label = "shell", cmd = "kept" } } } } })
+  local d = capture.session(api, "s1", { home = HOME, root = "/r", ws = ws })
+  eq(d.spec.tabs[1].panes[1].cmd, "kept", "first renamed tab takes the def")
+  eq(d.spec.tabs[2].panes[1].cmd, nil, "the same def is not reused")
+end)
+
 test("pause walks each pane's tree, parents first, own processes only", function()
   local procs = pause.parse_ps(table.concat({
     "    1     0     0 Ss",

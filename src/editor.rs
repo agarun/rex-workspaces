@@ -23,6 +23,7 @@ pub enum Activate {
 pub enum Browse {
     Root,
     Relative,
+    File,
 }
 
 #[derive(Clone)]
@@ -98,7 +99,11 @@ impl Row {
     }
 
     fn folder(label: &str, ptr: String, browse: Browse, placeholder: &'static str) -> Self {
-        let hint = "Type a path, or press Ctrl+O to pick a folder";
+        let hint = if browse == Browse::File {
+            "Default workspaces.json. Type a file path, or press Ctrl+O to browse"
+        } else {
+            "Type a path, or press Ctrl+O to pick a folder"
+        };
         Self::new(
             label,
             Kind::Text {
@@ -166,6 +171,7 @@ fn stem(last: bool) -> &'static str {
 pub struct Editor {
     pub name: String,
     pub previous: Option<String>,
+    pub file: String,
     pub spec: Value,
     pub focus: usize,
     pub cursor: usize,
@@ -190,6 +196,7 @@ impl Editor {
         let mut editor = Self {
             name,
             previous,
+            file: String::new(),
             spec,
             focus: 0,
             cursor: 0,
@@ -226,9 +233,17 @@ impl Editor {
                 "None. Press Enter, then the keys",
                 "Press Enter, then the keys. Or type it, e.g. ctrl+cmd+1",
             ),
-            Row::spacer(),
-            Row::header("Servers"),
         ];
+        if self.previous.is_none() {
+            rows.push(Row::folder(
+                "File",
+                "#file".into(),
+                Browse::File,
+                "workspaces.json",
+            ));
+        }
+        rows.push(Row::spacer());
+        rows.push(Row::header("Servers"));
         for i in 0..spec::len(s, "/servers") {
             let p = format!("/servers/{i}");
             let hint = "Shown on the pane. Ctrl+X removes this server";
@@ -408,6 +423,9 @@ impl Editor {
         if ptr == "#name" {
             return self.name.clone();
         }
+        if ptr == "#file" {
+            return self.file.clone();
+        }
         if let Some(Value::Array(items)) = self.spec.pointer(ptr) {
             let parts: Vec<String> = items.iter().map(Value::to_string).collect();
             return parts.join(" ");
@@ -440,6 +458,10 @@ impl Editor {
     pub fn set_text(&mut self, ptr: &str, value: String, number: bool) {
         if ptr == "#name" {
             self.name = value;
+            return;
+        }
+        if ptr == "#file" {
+            self.file = value;
             return;
         }
         let v = if value.is_empty() {

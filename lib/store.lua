@@ -1,5 +1,6 @@
 local config = require("rex-workspaces.lib.config")
 local json = require("rex-workspaces.lib.json")
+local path = require("rex-workspaces.lib.path")
 local spec = require("rex-workspaces.lib.spec")
 
 local M = {}
@@ -67,7 +68,16 @@ local function check_name(cfg, name, previous)
   end
 end
 
-function M.save(store, name, raw, previous)
+local function resolve_target(store, target)
+  local base = store.workspaces_dir or path.dirname(store.primary)
+  local file = path.join(base, path.expand(target:match("^%s*(.-)%s*$"), store.home))
+  if not file:match("%.json$") then
+    file = file .. ".json"
+  end
+  return file
+end
+
+function M.save(store, name, raw, previous, target)
   local cleaned = prune(raw) or {}
   local _, errs = spec.normalize(name, cleaned, store.home)
   if #errs > 0 then
@@ -75,7 +85,15 @@ function M.save(store, name, raw, previous)
   end
   local cfg = load(store)
   check_name(cfg, name, previous)
-  local file = cfg.origin[previous or name] or store.primary
+  local file
+  if previous == nil and type(target) == "string" and target:match("%S") then
+    file = resolve_target(store, target)
+    if store.mkdir then
+      store.mkdir(path.dirname(file))
+    end
+  else
+    file = cfg.origin[previous or name] or store.primary
+  end
   local doc = read_doc(store, file)
   if previous ~= nil then
     doc.workspaces[previous] = nil

@@ -82,6 +82,8 @@ function M.resolve(opts, module_dir, home, find, state_home)
     files, folders = default_files(confdir, find), {}
   end
   local first = path.expand((opts.files or {})[1] or (opts.folders or {})[1] or (confdir .. "/workspaces.json"), home)
+  local workspaces_dir = (opts.folders and opts.folders[1]) and path.expand(opts.folders[1], home)
+    or (confdir .. "/workspaces")
   local ui = opts.ui or {}
   local settings = {
     home = home,
@@ -89,6 +91,7 @@ function M.resolve(opts, module_dir, home, find, state_home)
     confdir = confdir,
     files = files,
     primary = folders[first] and (first .. "/workspaces.json") or first,
+    workspaces_dir = workspaces_dir,
     state = state_home .. "/rex-workspaces",
     keys = keys(opts.keys),
     palette = opts.palette ~= false,

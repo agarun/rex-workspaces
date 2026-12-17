@@ -68,9 +68,11 @@ function M.new(rex, api, ui, settings)
   local files = {
     paths = settings.files,
     primary = settings.primary,
+    workspaces_dir = settings.workspaces_dir,
     home = settings.home,
     read = api.read,
     write = api.write_file,
+    mkdir = api.mkdir,
     decode = rex.json.decode,
   }
   local fs = { find = api.find, read = api.read, exists = api.exists, decode = rex.json.decode }
@@ -126,6 +128,7 @@ function M.new(rex, api, ui, settings)
       errors = errs,
       files = settings.files,
       primary = settings.primary,
+      workspaces_dir = settings.workspaces_dir,
       home = settings.home,
       session_id = ctx and ctx.session_id or nil,
     }
@@ -395,9 +398,9 @@ function M.new(rex, api, ui, settings)
       name = "workspace_save",
       title = "Workspace: Save",
       description = "Write one workspace to its file. Used by the workspaces window.",
-      args = { name = "string", spec = "object", previous = "string?" },
+      args = { name = "string", spec = "object", previous = "string?", file = "string?" },
       run = function(_, args)
-        return store.save(files, args.name, args.spec, args.previous)
+        return store.save(files, args.name, args.spec, args.previous, args.file)
       end,
     })
 

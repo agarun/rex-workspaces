@@ -69,10 +69,18 @@ pub fn verb(verb: &str, name: &str, check: bool) -> Result<Value, String> {
     action(&format!("workspace_{verb}"), args)
 }
 
-pub fn save(name: &str, spec: &Value, previous: Option<&str>) -> Result<Value, String> {
+pub fn save(
+    name: &str,
+    spec: &Value,
+    previous: Option<&str>,
+    file: Option<&str>,
+) -> Result<Value, String> {
     let mut args = json!({ "name": name, "spec": spec });
     if let Some(p) = previous {
         args["previous"] = json!(p);
+    }
+    if let Some(f) = file {
+        args["file"] = json!(f);
     }
     action("workspace_save", args)
 }

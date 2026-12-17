@@ -13,16 +13,28 @@ pub const BUTTONS: [&str; 3] = ["use", "up", "cancel"];
 
 pub struct Picker {
     pub dir: PathBuf,
-    pub entries: Vec<String>,
+    pub entries: Vec<(String, bool)>,
     pub selected: usize,
     pub ptr: String,
     pub relative_to: Option<PathBuf>,
+    pub show_files: bool,
+    pub picked_file: Option<PathBuf>,
 }
 
 impl Picker {
     pub fn open(start: PathBuf, ptr: String, relative_to: Option<PathBuf>) -> Self {
+        Self::new(start, ptr, relative_to, false)
+    }
+
+    pub fn open_file(start: PathBuf, ptr: String) -> Self {
+        Self::new(start, ptr, None, true)
+    }
+
+    fn new(start: PathBuf, ptr: String, relative_to: Option<PathBuf>, show_files: bool) -> Self {
         let dir = if start.is_dir() {
             start
+        } else if show_files && start.parent().is_some_and(|p| p.is_dir()) {
+            start.parent().unwrap().to_path_buf()
         } else {
             relative_to.clone().unwrap_or_else(|| {
                 PathBuf::from(if cfg!(windows) {
@@ -38,26 +50,39 @@ impl Picker {
             selected: 0,
             ptr,
             relative_to,
+            show_files,
+            picked_file: None,
         };
         picker.load();
         picker
     }
 
     fn load(&mut self) {
-        let mut dirs: Vec<String> = std::fs::read_dir(&self.dir)
-            .map(|it| {
-                it.filter_map(Result::ok)
-                    .filter(|e| e.path().is_dir())
-                    .map(|e| e.file_name().to_string_lossy().into_owned())
-                    .filter(|n| !n.starts_with('.'))
-                    .collect()
-            })
-            .unwrap_or_default();
-        dirs.sort_by_key(|d| d.to_lowercase());
-        if self.dir.parent().is_some() {
-            dirs.insert(0, "..".into());
+        let mut dirs: Vec<String> = Vec::new();
+        let mut files: Vec<String> = Vec::new();
+        if let Ok(it) = std::fs::read_dir(&self.dir) {
+            for e in it.filter_map(Result::ok) {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let path = e.path();
+                if path.is_dir() {
+                    dirs.push(name);
+                } else if self.show_files && path.is_file() && name.ends_with(".json") {
+                    files.push(name);
+                }
+            }
         }
-        self.entries = dirs;
+        dirs.sort_by_key(|d| d.to_lowercase());
+        files.sort_by_key(|f| f.to_lowercase());
+        let mut entries: Vec<(String, bool)> = Vec::new();
+        if self.dir.parent().is_some() {
+            entries.push(("..".into(), true));
+        }
+        entries.extend(dirs.into_iter().map(|d| (d, true)));
+        entries.extend(files.into_iter().map(|f| (f, false)));
+        self.entries = entries;
         self.selected = 0;
     }
 
@@ -68,14 +93,22 @@ impl Picker {
         }
     }
 
-    pub fn enter(&mut self, i: usize) {
-        match self.entries.get(i).map(String::as_str) {
-            Some("..") => self.up(),
-            Some(name) => {
+    pub fn enter(&mut self, i: usize) -> bool {
+        match self.entries.get(i) {
+            Some((name, true)) if name == ".." => {
+                self.up();
+                false
+            }
+            Some((name, true)) => {
                 self.dir.push(name);
                 self.load();
+                false
             }
-            None => {}
+            Some((name, false)) => {
+                self.picked_file = Some(self.dir.join(name));
+                true
+            }
+            None => false,
         }
     }
 
@@ -106,10 +139,15 @@ impl Picker {
             height,
         );
         f.render_widget(Clear, area);
+        let title = if self.show_files {
+            " Choose a file or folder "
+        } else {
+            " Choose a folder "
+        };
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(Style::new().fg(p.accent))
-            .title(Line::from(Span::styled(" Choose a folder ", bold())));
+            .title(Line::from(Span::styled(title, bold())));
         let inner = padded(block.inner(area));
         f.render_widget(block, area);
         hits.clear();
@@ -134,7 +172,7 @@ impl Picker {
             } else if hover == Some(Target::PickerRow(i)) {
                 fill(f, rect, p.hover);
             }
-            let name = &self.entries[i];
+            let (name, is_dir) = &self.entries[i];
             let bar = if selected {
                 Span::styled("▍", accent())
             } else {
@@ -148,10 +186,15 @@ impl Picker {
                 } else {
                     text()
                 };
+                let (prefix, suffix) = if *is_dir {
+                    (" ▸  ", "/")
+                } else {
+                    ("    ", "")
+                };
                 Line::from(vec![
                     bar,
-                    Span::styled(" ▸  ", faint()),
-                    Span::styled(format!("{name}/"), style),
+                    Span::styled(prefix, faint()),
+                    Span::styled(format!("{name}{suffix}"), style),
                 ])
             };
             line(f, rect, 0, content);

@@ -1718,5 +1718,44 @@ test("each item starts in the worktree it names, in its own repository", functio
   )
 end)
 
+test("saving a new workspace to a custom file creates its folder and resolves relative paths", function()
+  local def = options.resolve({}, "/home/u/.config/rex/rex-workspaces", HOME, function()
+    return {}
+  end)
+  eq(def.workspaces_dir, "/home/u/.config/rex/workspaces")
+
+  local custom = options.resolve({ folders = { "~/dotfiles/workspaces" } }, "/home/u/.config/rex/rex-workspaces", HOME)
+  eq(custom.workspaces_dir, "/home/u/dotfiles/workspaces")
+
+  local written, made = {}, {}
+  local files = {
+    paths = { "/home/u/.config/rex/workspaces.json" },
+    primary = "/home/u/.config/rex/workspaces.json",
+    workspaces_dir = "/home/u/.config/rex/workspaces",
+    home = HOME,
+    read = function(p)
+      return written[p]
+    end,
+    write = function(p, text)
+      written[p] = text
+    end,
+    mkdir = function(d)
+      made[#made + 1] = d
+    end,
+    decode = json.decode,
+  }
+  local r1 = store.save(files, "api", { root = "/r" }, nil, "team/api")
+  eq(r1.file, "/home/u/.config/rex/workspaces/team/api.json")
+  eq(made[1], "/home/u/.config/rex/workspaces/team")
+  assert(written[r1.file] ~= nil)
+
+  local r2 = store.save(files, "web", { root = "/r" }, nil, "~/dotfiles/workspaces/web.json")
+  eq(r2.file, "/home/u/dotfiles/workspaces/web.json")
+  eq(made[2], "/home/u/dotfiles/workspaces")
+
+  local r3 = store.save(files, "main", { root = "/r" })
+  eq(r3.file, "/home/u/.config/rex/workspaces.json")
+end)
+
 print(string.format("%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

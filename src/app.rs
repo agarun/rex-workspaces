@@ -41,6 +41,7 @@ pub struct App {
     status: Option<(String, bool)>,
     busy: Option<String>,
     home: String,
+    workspaces_dir: String,
     hits: Hits,
     hover: Option<Target>,
     pending_edit: Option<String>,
@@ -70,6 +71,7 @@ impl App {
             status: None,
             busy: None,
             home: spec::home(),
+            workspaces_dir: String::new(),
             hits: Hits::default(),
             hover: None,
             pending_edit: None,
@@ -357,6 +359,9 @@ impl App {
         if let Some(home) = v["home"].as_str() {
             self.home = home.to_string();
         }
+        if let Some(dir) = v["workspaces_dir"].as_str() {
+            self.workspaces_dir = dir.to_string();
+        }
         let here = self
             .here
             .as_ref()
@@ -544,10 +549,13 @@ impl App {
         }
         ed.pending = true;
         ed.message = Some(("Saving…".into(), false));
+        let file =
+            (ed.previous.is_none() && !ed.file.trim().is_empty()).then(|| ed.file.trim().into());
         let job = Job::Save {
             name: ed.name.trim().into(),
             spec: ed.spec.clone(),
             previous: ed.previous.clone(),
+            file,
         };
         self.spawn(job);
     }
@@ -595,6 +603,25 @@ impl App {
                 let current = ed.value(&ptr);
                 Picker::open(root.join(current), ptr, Some(root))
             }
+            Browse::File => {
+                let current = ed.value(&ptr);
+                let base = if !self.workspaces_dir.is_empty() {
+                    PathBuf::from(&self.workspaces_dir)
+                } else {
+                    PathBuf::from(&self.home)
+                };
+                let start = if !current.trim().is_empty() {
+                    let expanded = PathBuf::from(spec::expand(current.trim(), &self.home));
+                    if expanded.is_absolute() {
+                        expanded
+                    } else {
+                        base.join(expanded)
+                    }
+                } else {
+                    base
+                };
+                Picker::open_file(start, ptr)
+            }
         });
     }
 
@@ -602,9 +629,17 @@ impl App {
         let Some(picker) = self.picker.take() else {
             return;
         };
-        let value = picker.value(&self.home).unwrap_or_default();
         let Screen::Edit(ed) = &mut self.screen else {
             return;
+        };
+        let value = if picker.ptr == "#file" {
+            let path = picker.picked_file.unwrap_or_else(|| {
+                let slug = file_slug(&ed.name);
+                picker.dir.join(format!("{slug}.json"))
+            });
+            spec::contract(&path.to_string_lossy(), &self.home)
+        } else {
+            picker.value(&self.home).unwrap_or_default()
         };
         ed.set_text(&picker.ptr, value.clone(), false);
         if picker.ptr == "/root" && ed.previous.is_none() {
@@ -757,7 +792,11 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') => p.move_by(1),
             KeyCode::PageUp => p.move_by(-10),
             KeyCode::PageDown => p.move_by(10),
-            KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => p.enter(p.selected),
+            KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => {
+                if p.enter(p.selected) {
+                    self.pick();
+                }
+            }
             KeyCode::Backspace | KeyCode::Left | KeyCode::Char('h') => p.up(),
             KeyCode::Char(' ') => self.pick(),
             KeyCode::Esc => self.picker = None,
@@ -910,7 +949,11 @@ impl App {
     fn click(&mut self, target: Target) {
         if let Some(p) = &mut self.picker {
             match target {
-                Target::PickerRow(i) => p.enter(i),
+                Target::PickerRow(i) => {
+                    if p.enter(i) {
+                        self.pick();
+                    }
+                }
                 Target::Button(i) => self.picker_action(picker::BUTTONS[i]),
                 _ => {}
             }
@@ -987,6 +1030,26 @@ impl App {
         if let Some(p) = &self.picker {
             p.render(f, &mut self.hits, self.hover, &self.home);
         }
+    }
+}
+
+fn file_slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for c in name.trim().to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+            dash = false;
+        } else if !out.is_empty() && !dash {
+            out.push('-');
+            dash = true;
+        }
+    }
+    let trimmed = out.trim_end_matches('-');
+    if trimmed.is_empty() {
+        "workspace".into()
+    } else {
+        trimmed.into()
     }
 }
 
@@ -1258,5 +1321,18 @@ mod tests {
         assert!(!ed.detecting);
         assert!(!ed.suggesting);
         assert!(ed.detected_root.is_none());
+    }
+
+    #[test]
+    fn file_row_only_for_new_workspaces_and_slugifies() {
+        let existing = Editor::new("one".into(), Some("one".into()), json!({ "root": "/p" }));
+        assert!(!existing.rows().iter().any(|r| r.label == "File"));
+
+        let mut fresh = Editor::new("My App!".into(), None, json!({ "root": "/p" }));
+        assert!(fresh.rows().iter().any(|r| r.label == "File"));
+        fresh.set_text("#file", "work.json".into(), false);
+        assert_eq!(fresh.value("#file"), "work.json");
+        assert_eq!(file_slug("My App!"), "my-app");
+        assert_eq!(file_slug("   "), "workspace");
     }
 }

@@ -1330,11 +1330,46 @@ test("capture keeps stored pane defs scoped to their tab and recovers agents wit
   local ws_flags = ws_of({
     root = "/r",
     tabs = {
-      { name = "api", panes = { { label = "shell" }, { label = "agent", cmd = "claude --model opus" } } },
+      {
+        name = "api",
+        panes = { { label = "shell" }, { label = "agent", cmd = "CLAUDE_CONFIG_DIR=/c claude --model opus" } },
+      },
     },
   })
   local flagged = capture.session(api, "s1", { home = HOME, root = "/r", ws = ws_flags, live = true })
-  eq(flagged.spec.tabs[1].panes[2].cmd, "claude --model opus", "keeps stored agent flags when args unreadable")
+  eq(
+    flagged.spec.tabs[1].panes[2].cmd,
+    "CLAUDE_CONFIG_DIR=/c claude --model opus",
+    "keeps stored agent flags and env prefix when args unreadable"
+  )
+
+  local renamed_windows = {
+    {
+      window_id = "w1",
+      label = "backend",
+      layers = { { kind = "tiled", blocks = { { block_id = "b1", label = "only" } }, layout = leaf("b1") } },
+    },
+  }
+  local api_renamed = fake({ windows = renamed_windows })
+  api_renamed.view = function()
+    return { label = "app", active_window_id = "w1", windows = renamed_windows }
+  end
+  api_renamed.pwd = function()
+    return "/r"
+  end
+  api_renamed.process = function()
+    return { foreground = { name = "pwsh.exe", pid = 2 } }
+  end
+  local ws_renamed = ws_of({
+    root = "/r",
+    tabs = { { name = "api", panes = { { label = "only", cmd = "pytest", stop = "leave" } } } },
+  })
+  local renamed = capture.session(api_renamed, "s1", { home = HOME, root = "/r", ws = ws_renamed })
+  eq(
+    renamed.spec.tabs[1].panes[1],
+    { label = "only", cmd = "pytest", stop = "leave" },
+    "renamed tab keeps unique unclaimed pane def"
+  )
 end)
 
 test("pause walks each pane's tree, parents first, own processes only", function()
@@ -1727,23 +1762,21 @@ test("saving a new workspace to a custom file creates its folder and resolves re
   local custom = options.resolve({ folders = { "~/dotfiles/workspaces" } }, "/home/u/.config/rex/rex-workspaces", HOME)
   eq(custom.workspaces_dir, "/home/u/dotfiles/workspaces")
 
+  local files_only = options.resolve({ files = { "~/my.json" } }, "/home/u/.config/rex/rex-workspaces", HOME)
+  eq(files_only.workspaces_dir, nil)
+  eq(files_only.folders, {})
+
   local written, made = {}, {}
-  local files = {
-    paths = { "/home/u/.config/rex/workspaces.json" },
-    primary = "/home/u/.config/rex/workspaces.json",
-    workspaces_dir = "/home/u/.config/rex/workspaces",
-    home = HOME,
-    read = function(p)
-      return written[p]
-    end,
-    write = function(p, text)
-      written[p] = text
-    end,
-    mkdir = function(d)
-      made[#made + 1] = d
-    end,
-    decode = json.decode,
-  }
+  local files = memory_store(written)
+  files.paths = { "/home/u/.config/rex/workspaces.json" }
+  files.folders = { "/home/u/.config/rex/workspaces", "/home/u/dotfiles/workspaces" }
+  files.confdir = "/home/u/.config/rex"
+  files.default_files = true
+  files.primary = "/home/u/.config/rex/workspaces.json"
+  files.workspaces_dir = "/home/u/.config/rex/workspaces"
+  files.mkdir = function(d)
+    made[#made + 1] = d
+  end
   local r1 = store.save(files, "api", { root = "/r" }, nil, "team/api")
   eq(r1.file, "/home/u/.config/rex/workspaces/team/api.json")
   eq(made[1], "/home/u/.config/rex/workspaces/team")
@@ -1755,6 +1788,29 @@ test("saving a new workspace to a custom file creates its folder and resolves re
 
   local r3 = store.save(files, "main", { root = "/r" })
   eq(r3.file, "/home/u/.config/rex/workspaces.json")
+
+  local r4 = store.save(files, "side", { root = "/r" }, nil, "/home/u/.config/rex/workspaces.work.json")
+  eq(r4.file, "/home/u/.config/rex/workspaces.work.json")
+
+  local ok_outside, err_outside =
+    pcall(store.save, files, "lost", { root = "/r" }, nil, "/home/u/.config/rex/lost.json")
+  eq(ok_outside, false)
+  assert(err_outside:find("not in a loaded workspaces folder", 1, true))
+
+  local ok_slash = pcall(store.save, files, "dir", { root = "/r" }, nil, "team/")
+  eq(ok_slash, false)
+
+  local ok_dot = pcall(store.save, files, "hid", { root = "/r" }, nil, ".hidden.json")
+  eq(ok_dot, false)
+
+  written["/home/u/.config/rex/workspaces/pkg.json"] = '{"name":"x","workspaces":["a"]}'
+  local ok_pkg, err_pkg = pcall(store.save, files, "pkg", { root = "/r" }, nil, "pkg.json")
+  eq(ok_pkg, false)
+  assert(err_pkg:find("not a workspaces file", 1, true))
+
+  local ok_dup, err_dup = pcall(store.save, files, "api", { root = "/r" }, nil, "team/api")
+  eq(ok_dup, false)
+  assert(err_dup:find("already exists", 1, true))
 end)
 
 print(string.format("%d passed, %d failed", pass, fail))

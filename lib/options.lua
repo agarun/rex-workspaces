@@ -52,21 +52,27 @@ local function default_files(confdir, find)
 end
 
 local function expand(file_entries, folder_entries, home, find)
-  local files, folders = {}, {}
+  local files, folders, folder_list = {}, {}, {}
+  local function track_folder(entry)
+    if not folders[entry] then
+      folders[entry] = true
+      folder_list[#folder_list + 1] = entry
+    end
+  end
   for _, entry in ipairs(file_entries or {}) do
     entry = path.expand(entry, home)
     if entry:match("%.json$") or not add_folder(files, entry, find) then
       files[#files + 1] = entry
     else
-      folders[entry] = true
+      track_folder(entry)
     end
   end
   for _, entry in ipairs(folder_entries or {}) do
     entry = path.expand(entry, home)
     add_folder(files, entry, find)
-    folders[entry] = true
+    track_folder(entry)
   end
-  return files, folders
+  return files, folders, folder_list
 end
 
 function M.resolve(opts, module_dir, home, find, state_home)
@@ -75,23 +81,24 @@ function M.resolve(opts, module_dir, home, find, state_home)
     state_home = home .. "/.local/state"
   end
   local confdir = path.dirname(module_dir)
-  local files, folders
-  if opts.files or opts.folders then
-    files, folders = expand(opts.files, opts.folders, home, find)
+  local custom = opts.files ~= nil or opts.folders ~= nil
+  local files, folders, folder_list
+  if custom then
+    files, folders, folder_list = expand(opts.files, opts.folders, home, find)
   else
-    files, folders = default_files(confdir, find), {}
+    files, folders, folder_list = default_files(confdir, find), {}, { confdir .. "/workspaces" }
   end
   local first = path.expand((opts.files or {})[1] or (opts.folders or {})[1] or (confdir .. "/workspaces.json"), home)
-  local workspaces_dir = (opts.folders and opts.folders[1]) and path.expand(opts.folders[1], home)
-    or (confdir .. "/workspaces")
   local ui = opts.ui or {}
   local settings = {
     home = home,
     module_dir = module_dir,
     confdir = confdir,
     files = files,
+    folders = folder_list,
+    default_files = not custom,
     primary = folders[first] and (first .. "/workspaces.json") or first,
-    workspaces_dir = workspaces_dir,
+    workspaces_dir = folder_list[1],
     state = state_home .. "/rex-workspaces",
     keys = keys(opts.keys),
     palette = opts.palette ~= false,

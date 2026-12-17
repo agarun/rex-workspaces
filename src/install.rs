@@ -51,7 +51,7 @@ fn stable(dir: &Path) -> PathBuf {
     dir.to_path_buf()
 }
 
-fn config_dir() -> PathBuf {
+pub(crate) fn config_dir() -> PathBuf {
     let windows = cfg!(windows)
         .then(|| std::env::var_os("APPDATA").map(PathBuf::from))
         .flatten();

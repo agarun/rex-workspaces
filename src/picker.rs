@@ -31,7 +31,13 @@ impl Picker {
     }
 
     fn new(start: PathBuf, ptr: String, relative_to: Option<PathBuf>, show_files: bool) -> Self {
-        let dir = if start.is_dir() {
+        let is_json = start
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with(".json"));
+        let dir = if start.is_dir()
+            || (show_files && !is_json && start.parent().is_some_and(|p| p.is_dir()))
+        {
             start
         } else if show_files && start.parent().is_some_and(|p| p.is_dir()) {
             start.parent().unwrap().to_path_buf()
@@ -109,6 +115,13 @@ impl Picker {
                 true
             }
             None => false,
+        }
+    }
+
+    pub fn selected_file(&self) -> Option<PathBuf> {
+        match self.entries.get(self.selected) {
+            Some((name, false)) => Some(self.dir.join(name)),
+            _ => None,
         }
     }
 

@@ -239,7 +239,7 @@ impl Editor {
                 "File",
                 "#file".into(),
                 Browse::File,
-                "workspaces.json",
+                "Default (workspaces.json)",
             ));
         }
         rows.push(Row::spacer());
@@ -702,10 +702,33 @@ impl Editor {
         self.side(self.focus);
     }
 
+    pub fn set_previous(&mut self, previous: Option<String>) {
+        let had_file = self.previous.is_none();
+        self.previous = previous;
+        let has_file = self.previous.is_none();
+        if had_file && !has_file {
+            if self.focus > 4 {
+                self.focus -= 1;
+            } else if self.focus == 4 {
+                self.focus = 3;
+            }
+            let rows = self.rows();
+            self.focus = self.focus.min(rows.len().saturating_sub(1));
+            if !rows[self.focus].focusable() {
+                self.focus_row(-1);
+            }
+            self.cursor_to_end();
+        } else if !had_file && has_file && self.focus >= 4 {
+            self.focus += 1;
+        }
+    }
+
     pub fn duplicate(&mut self, taken: &[String]) {
-        let Some(from) = self.previous.take() else {
+        let Some(from) = self.previous.clone() else {
             return;
         };
+        self.set_previous(None);
+        self.file.clear();
         let base = format!("{from} copy");
         let mut name = base.clone();
         let mut n = 2;

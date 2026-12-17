@@ -47,7 +47,14 @@ local function read_doc(store, file)
   if type(doc) ~= "table" then
     error(file .. ": " .. tostring(err), 0)
   end
-  doc.workspaces = doc.workspaces or {}
+  if doc.workspaces == nil then
+    if next(doc) ~= nil then
+      error(file .. ": not a workspaces file", 0)
+    end
+    doc.workspaces = {}
+  elseif type(doc.workspaces) ~= "table" or is_array(doc.workspaces) then
+    error(file .. ": not a workspaces file", 0)
+  end
   return doc
 end
 
@@ -68,11 +75,46 @@ local function check_name(cfg, name, previous)
   end
 end
 
+local function is_loaded(store, file)
+  for _, p in ipairs(store.paths or {}) do
+    if p == file then
+      return true
+    end
+  end
+  if store.default_files and store.confdir then
+    if path.dirname(file) == store.confdir and path.basename(file):match("^workspaces%..+%.json$") then
+      return true
+    end
+  end
+  for _, dir in ipairs(store.folders or {}) do
+    local rel = path.relative(file, dir)
+    if rel ~= "" and rel ~= file and not ("/" .. rel):find("/%.") then
+      return true
+    end
+  end
+  return false
+end
+
 local function resolve_target(store, target)
+  local raw = target:match("^%s*(.-)%s*$")
+  if raw == "" or raw == "~" or raw:match("[/\\]$") then
+    error("file path must name a .json file, not a folder", 0)
+  end
   local base = store.workspaces_dir or path.dirname(store.primary)
-  local file = path.join(base, path.expand(target:match("^%s*(.-)%s*$"), store.home))
+  local file = path.join(base, path.expand(raw, store.home))
   if not file:match("%.json$") then
     file = file .. ".json"
+  end
+  local name = path.basename(file)
+  if name == nil or name == ".json" or name:match("^%.") then
+    error("file name cannot start with a dot", 0)
+  end
+  if store.folders ~= nil and not is_loaded(store, file) then
+    local hint = store.workspaces_dir or store.primary
+    error(
+      file .. " is not in a loaded workspaces folder; save under " .. hint .. " or add it to setup{ folders = ... }",
+      0
+    )
   end
   return file
 end
@@ -95,6 +137,9 @@ function M.save(store, name, raw, previous, target)
     file = cfg.origin[previous or name] or store.primary
   end
   local doc = read_doc(store, file)
+  if previous == nil and doc.workspaces[name] ~= nil then
+    error('a workspace named "' .. name .. '" already exists in ' .. file, 0)
+  end
   if previous ~= nil then
     doc.workspaces[previous] = nil
   end

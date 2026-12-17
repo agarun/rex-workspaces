@@ -1,5 +1,6 @@
 use crate::cache;
 use crate::editor::{Activate, Browse, Editor};
+use crate::install;
 use crate::list;
 use crate::picker::{self, Picker};
 use crate::rex;
@@ -245,7 +246,7 @@ impl App {
                 Ok(reload) => {
                     if let Screen::Edit(ed) = &mut self.screen {
                         ed.pending = false;
-                        ed.previous = Some(name.clone());
+                        ed.set_previous(Some(name.clone()));
                         ed.message = Some(match reload {
                             None => (format!("Saved {name}"), false),
                             Some(e) => (format!("Saved {name}, but Rex did not reload: {e}"), true),
@@ -608,7 +609,9 @@ impl App {
                 let base = if !self.workspaces_dir.is_empty() {
                     PathBuf::from(&self.workspaces_dir)
                 } else {
-                    PathBuf::from(&self.home)
+                    cache::load("list.json")
+                        .and_then(|v| v["workspaces_dir"].as_str().map(PathBuf::from))
+                        .unwrap_or_else(|| install::config_dir().join("workspaces"))
                 };
                 let start = if !current.trim().is_empty() {
                     let expanded = PathBuf::from(spec::expand(current.trim(), &self.home));
@@ -633,7 +636,8 @@ impl App {
             return;
         };
         let value = if picker.ptr == "#file" {
-            let path = picker.picked_file.unwrap_or_else(|| {
+            let selected = picker.selected_file();
+            let path = picker.picked_file.or(selected).unwrap_or_else(|| {
                 let slug = file_slug(&ed.name);
                 picker.dir.join(format!("{slug}.json"))
             });
@@ -1334,5 +1338,25 @@ mod tests {
         assert_eq!(fresh.value("#file"), "work.json");
         assert_eq!(file_slug("My App!"), "my-app");
         assert_eq!(file_slug("   "), "workspace");
+
+        // Saving removes the File row without shifting focus onto the wrong row
+        let add_srv = fresh
+            .rows()
+            .iter()
+            .position(|r| r.label == "+ Add server")
+            .unwrap();
+        fresh.focus_at(add_srv);
+        fresh.set_previous(Some("My App!".into()));
+        assert_eq!(fresh.rows()[fresh.focus].label, "+ Add server");
+
+        // Duplicate inserts the File row back and keeps focus on the same row
+        fresh.duplicate(&[]);
+        assert_eq!(fresh.rows()[fresh.focus].label, "+ Add server");
+
+        // Focus on File itself moves cleanly to Shortcut after saving
+        let file_row = fresh.rows().iter().position(|r| r.label == "File").unwrap();
+        fresh.focus_at(file_row);
+        fresh.set_previous(Some("My App!".into()));
+        assert_eq!(fresh.rows()[fresh.focus].label, "Shortcut");
     }
 }

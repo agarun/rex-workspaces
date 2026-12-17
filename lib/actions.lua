@@ -67,6 +67,9 @@ function M.new(rex, api, ui, settings)
   local L = rex.layout
   local files = {
     paths = settings.files,
+    folders = settings.folders,
+    confdir = settings.confdir,
+    default_files = settings.default_files,
     primary = settings.primary,
     workspaces_dir = settings.workspaces_dir,
     home = settings.home,

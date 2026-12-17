@@ -174,25 +174,38 @@ local function cmd_program(cmd)
   if type(cmd) ~= "string" then
     return nil
   end
-  local first = cmd:match('^"([^"]+)"') or cmd:match("^(%S+)")
+  local rest = cmd:match("^%s*(.-)%s*$")
+  while true do
+    local next_rest = rest:match("^[%a_][%w_]*=%S+%s+(.+)$")
+    if next_rest == nil then
+      break
+    end
+    rest = next_rest
+  end
+  local first = rest:match('^"([^"]+)"') or rest:match("^(%S+)")
   local base = first and path.basename(path.normalize(first))
   return base and base:lower():gsub("%.exe$", ""):gsub("%.cmd$", "") or nil
 end
 
 local function known_panes(ws)
   local by_tab, shared_tab = {}, {}
+  local global, shared_global = {}, {}
   if ws then
     for _, t in ipairs(ws.tabs) do
+      local panes, shared = {}, {}
+      each_leaf(t.panes, function(p)
+        if panes[p.label] then
+          shared[p.label] = true
+        end
+        panes[p.label] = p
+        if global[p.label] then
+          shared_global[p.label] = true
+        end
+        global[p.label] = p
+      end)
       if by_tab[t.name] then
         shared_tab[t.name] = true
       else
-        local panes, shared = {}, {}
-        each_leaf(t.panes, function(p)
-          if panes[p.label] then
-            shared[p.label] = true
-          end
-          panes[p.label] = p
-        end)
         for label in pairs(shared) do
           panes[label] = nil
         end
@@ -203,7 +216,10 @@ local function known_panes(ws)
   for name in pairs(shared_tab) do
     by_tab[name] = nil
   end
-  return by_tab
+  for label in pairs(shared_global) do
+    global[label] = nil
+  end
+  return by_tab, global
 end
 
 local function unique(label, taken)
@@ -221,7 +237,16 @@ function M.session(api, sid, opts)
   local name = spec.default_name(view.label or opts.label, opts.home, opts.taken)
   local ws = opts.ws
   local server_blocks, server_specs = known_servers(api, sid, ws, opts.raw)
-  local known = known_panes(ws)
+  local known, known_global = known_panes(ws)
+  local claimed = {}
+  for _, w in ipairs(view.windows or {}) do
+    local tab = known[w.label]
+    if tab then
+      for label in pairs(tab) do
+        claimed[label] = true
+      end
+    end
+  end
   local block_of = {}
   local skip = opts.skip or {}
   local blocks, unreadable, ran, skipped = {}, 0, 0, {}
@@ -255,14 +280,14 @@ function M.session(api, sid, opts)
     return api.pwd(sid, block_id) or proc.cwd(api, sid, block_id)
   end
 
-  local tab_known = {}
+  local tab_known, use_global = {}, false
   local function leaf(block_id)
     if server_blocks[block_id] then
       return nil
     end
     local b = blocks[block_id] or {}
     local label = (b.label and b.label ~= "") and b.label or "shell"
-    local def = tab_known[label] or {}
+    local def = tab_known[label] or (use_global and not claimed[label] and known_global[label]) or {}
     local cmd
     if opts.live then
       cmd = running(block_id, def.cmd) or def.cmd
@@ -305,6 +330,7 @@ function M.session(api, sid, opts)
       end
     end
     tab_known = known[w.label] or {}
+    use_global = known[w.label] == nil
     local node = tiled and M.grids(M.tree(tiled.layout, leaf))
     if node then
       tabs[#tabs + 1] = {

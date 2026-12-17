@@ -47,12 +47,10 @@ local function read_doc(store, file)
   if type(doc) ~= "table" then
     error(file .. ": " .. tostring(err), 0)
   end
-  if doc.workspaces == nil then
-    if next(doc) ~= nil then
-      error(file .. ": not a workspaces file", 0)
-    end
+  if next(doc) == nil then
     doc.workspaces = {}
-  elseif type(doc.workspaces) ~= "table" or is_array(doc.workspaces) then
+  end
+  if type(doc.workspaces) ~= "table" or is_array(doc.workspaces) then
     error(file .. ": not a workspaces file", 0)
   end
   return doc
@@ -81,10 +79,12 @@ local function is_loaded(store, file)
       return true
     end
   end
-  if store.default_files and store.confdir then
-    if path.dirname(file) == store.confdir and path.basename(file):match("^workspaces%..+%.json$") then
-      return true
-    end
+  if
+    store.default_files
+    and path.dirname(file) == path.dirname(store.primary)
+    and path.basename(file):match("^workspaces%..+%.json$")
+  then
+    return true
   end
   for _, dir in ipairs(store.folders or {}) do
     local rel = path.relative(file, dir)
@@ -97,22 +97,18 @@ end
 
 local function resolve_target(store, target)
   local raw = target:match("^%s*(.-)%s*$")
-  if raw == "" or raw == "~" or raw:match("[/\\]$") then
+  if raw == "~" or raw:match("[/\\]$") then
     error("file path must name a .json file, not a folder", 0)
   end
-  local base = store.workspaces_dir or path.dirname(store.primary)
-  local file = path.join(base, path.expand(raw, store.home))
-  if not file:match("%.json$") then
-    file = file .. ".json"
-  end
+  local base = (store.folders or {})[1] or path.dirname(store.primary)
+  local file = path.join(base, path.expand(raw, store.home)):gsub("%.json$", "") .. ".json"
   local name = path.basename(file)
-  if name == nil or name == ".json" or name:match("^%.") then
+  if name == nil or name:match("^%.") then
     error("file name cannot start with a dot", 0)
   end
   if store.folders ~= nil and not is_loaded(store, file) then
-    local hint = store.workspaces_dir or store.primary
     error(
-      file .. " is not in a loaded workspaces folder; save under " .. hint .. " or add it to setup{ folders = ... }",
+      file .. " is not in a loaded workspaces folder; save under " .. base .. " or add it to setup{ folders = ... }",
       0
     )
   end
@@ -127,14 +123,12 @@ function M.save(store, name, raw, previous, target)
   end
   local cfg = load(store)
   check_name(cfg, name, previous)
-  local file
+  local file = cfg.origin[previous or name] or store.primary
   if previous == nil and type(target) == "string" and target:match("%S") then
     file = resolve_target(store, target)
     if store.mkdir then
       store.mkdir(path.dirname(file))
     end
-  else
-    file = cfg.origin[previous or name] or store.primary
   end
   local doc = read_doc(store, file)
   if previous == nil and doc.workspaces[name] ~= nil then

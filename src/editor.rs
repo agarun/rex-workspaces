@@ -703,23 +703,13 @@ impl Editor {
     }
 
     pub fn set_previous(&mut self, previous: Option<String>) {
-        let had_file = self.previous.is_none();
+        let (had, has) = (self.previous.is_none(), previous.is_none());
         self.previous = previous;
-        let has_file = self.previous.is_none();
-        if had_file && !has_file {
-            if self.focus > 4 {
-                self.focus -= 1;
-            } else if self.focus == 4 {
-                self.focus = 3;
-            }
-            let rows = self.rows();
-            self.focus = self.focus.min(rows.len().saturating_sub(1));
-            if !rows[self.focus].focusable() {
-                self.focus_row(-1);
-            }
+        if self.focus >= 4 {
+            self.focus = self.focus + usize::from(has) - usize::from(had);
+        }
+        if had && !has {
             self.cursor_to_end();
-        } else if !had_file && has_file && self.focus >= 4 {
-            self.focus += 1;
         }
     }
 

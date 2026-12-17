@@ -68,10 +68,8 @@ function M.new(rex, api, ui, settings)
   local files = {
     paths = settings.files,
     folders = settings.folders,
-    confdir = settings.confdir,
     default_files = settings.default_files,
     primary = settings.primary,
-    workspaces_dir = settings.workspaces_dir,
     home = settings.home,
     read = api.read,
     write = api.write_file,

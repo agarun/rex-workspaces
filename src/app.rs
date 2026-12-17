@@ -550,13 +550,11 @@ impl App {
         }
         ed.pending = true;
         ed.message = Some(("Saving…".into(), false));
-        let file =
-            (ed.previous.is_none() && !ed.file.trim().is_empty()).then(|| ed.file.trim().into());
         let job = Job::Save {
             name: ed.name.trim().into(),
             spec: ed.spec.clone(),
             previous: ed.previous.clone(),
-            file,
+            file: ed.file.trim().into(),
         };
         self.spawn(job);
     }
@@ -605,7 +603,6 @@ impl App {
                 Picker::open(root.join(current), ptr, Some(root))
             }
             Browse::File => {
-                let current = ed.value(&ptr);
                 let base = if !self.workspaces_dir.is_empty() {
                     PathBuf::from(&self.workspaces_dir)
                 } else {
@@ -613,17 +610,8 @@ impl App {
                         .and_then(|v| v["workspaces_dir"].as_str().map(PathBuf::from))
                         .unwrap_or_else(|| install::config_dir().join("workspaces"))
                 };
-                let start = if !current.trim().is_empty() {
-                    let expanded = PathBuf::from(spec::expand(current.trim(), &self.home));
-                    if expanded.is_absolute() {
-                        expanded
-                    } else {
-                        base.join(expanded)
-                    }
-                } else {
-                    base
-                };
-                Picker::open_file(start, ptr)
+                let file = spec::expand(ed.value(&ptr).trim(), &self.home);
+                Picker::open(base.join(file).components().collect(), ptr, None)
             }
         });
     }
@@ -636,12 +624,10 @@ impl App {
             return;
         };
         let value = if picker.ptr == "#file" {
-            let selected = picker.selected_file();
-            let path = picker.picked_file.or(selected).unwrap_or_else(|| {
-                let slug = file_slug(&ed.name);
-                picker.dir.join(format!("{slug}.json"))
-            });
-            spec::contract(&path.to_string_lossy(), &self.home)
+            spec::contract(
+                &picker.file(&file_slug(&ed.name)).to_string_lossy(),
+                &self.home,
+            )
         } else {
             picker.value(&self.home).unwrap_or_default()
         };
@@ -1038,23 +1024,12 @@ impl App {
 }
 
 fn file_slug(name: &str) -> String {
-    let mut out = String::new();
-    let mut dash = false;
-    for c in name.trim().to_lowercase().chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c);
-            dash = false;
-        } else if !out.is_empty() && !dash {
-            out.push('-');
-            dash = true;
-        }
-    }
-    let trimmed = out.trim_end_matches('-');
-    if trimmed.is_empty() {
-        "workspace".into()
-    } else {
-        trimmed.into()
-    }
+    let lower = name.to_lowercase();
+    let slug: Vec<_> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    non_empty(slug.join("-"), "workspace")
 }
 
 fn found_message(found: usize) -> Option<String> {

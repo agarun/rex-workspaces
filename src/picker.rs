@@ -18,37 +18,23 @@ pub struct Picker {
     pub ptr: String,
     pub relative_to: Option<PathBuf>,
     pub show_files: bool,
-    pub picked_file: Option<PathBuf>,
 }
 
 impl Picker {
     pub fn open(start: PathBuf, ptr: String, relative_to: Option<PathBuf>) -> Self {
-        Self::new(start, ptr, relative_to, false)
-    }
-
-    pub fn open_file(start: PathBuf, ptr: String) -> Self {
-        Self::new(start, ptr, None, true)
-    }
-
-    fn new(start: PathBuf, ptr: String, relative_to: Option<PathBuf>, show_files: bool) -> Self {
-        let is_json = start
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.ends_with(".json"));
-        let dir = if start.is_dir()
-            || (show_files && !is_json && start.parent().is_some_and(|p| p.is_dir()))
-        {
-            start
-        } else if show_files && start.parent().is_some_and(|p| p.is_dir()) {
-            start.parent().unwrap().to_path_buf()
-        } else {
-            relative_to.clone().unwrap_or_else(|| {
+        let show_files = ptr == "#file";
+        let is_json = start.extension().is_some_and(|e| e == "json");
+        let dir = match start.parent().filter(|p| show_files && p.is_dir()) {
+            _ if start.is_dir() => start,
+            Some(p) if is_json => p.to_path_buf(),
+            Some(_) => start,
+            None => relative_to.clone().unwrap_or_else(|| {
                 PathBuf::from(if cfg!(windows) {
                     crate::spec::home()
                 } else {
                     "/".into()
                 })
-            })
+            }),
         };
         let mut picker = Self {
             dir,
@@ -57,37 +43,35 @@ impl Picker {
             ptr,
             relative_to,
             show_files,
-            picked_file: None,
         };
         picker.load();
         picker
     }
 
     fn load(&mut self) {
-        let mut dirs: Vec<String> = Vec::new();
-        let mut files: Vec<String> = Vec::new();
-        if let Ok(it) = std::fs::read_dir(&self.dir) {
-            for e in it.filter_map(Result::ok) {
+        let mut entries: Vec<(String, bool)> = std::fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().into_owned();
                 if name.starts_with('.') {
-                    continue;
+                    return None;
                 }
-                let path = e.path();
-                if path.is_dir() {
-                    dirs.push(name);
-                } else if self.show_files && path.is_file() && name.ends_with(".json") {
-                    files.push(name);
+                let p = e.path();
+                if p.is_dir() {
+                    Some((name, true))
+                } else if self.show_files && p.is_file() && name.ends_with(".json") {
+                    Some((name, false))
+                } else {
+                    None
                 }
-            }
-        }
-        dirs.sort_by_key(|d| d.to_lowercase());
-        files.sort_by_key(|f| f.to_lowercase());
-        let mut entries: Vec<(String, bool)> = Vec::new();
+            })
+            .collect();
+        entries.sort_by_key(|(n, dir)| (!dir, n.to_lowercase()));
         if self.dir.parent().is_some() {
-            entries.push(("..".into(), true));
+            entries.insert(0, ("..".into(), true));
         }
-        entries.extend(dirs.into_iter().map(|d| (d, true)));
-        entries.extend(files.into_iter().map(|f| (f, false)));
         self.entries = entries;
         self.selected = 0;
     }
@@ -110,18 +94,18 @@ impl Picker {
                 self.load();
                 false
             }
-            Some((name, false)) => {
-                self.picked_file = Some(self.dir.join(name));
+            Some((_, false)) => {
+                self.selected = i;
                 true
             }
             None => false,
         }
     }
 
-    pub fn selected_file(&self) -> Option<PathBuf> {
+    pub fn file(&self, fallback: &str) -> PathBuf {
         match self.entries.get(self.selected) {
-            Some((name, false)) => Some(self.dir.join(name)),
-            _ => None,
+            Some((name, false)) => self.dir.join(name),
+            _ => self.dir.join(format!("{fallback}.json")),
         }
     }
 

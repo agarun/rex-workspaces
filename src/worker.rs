@@ -14,7 +14,7 @@ pub enum Job {
         name: String,
         spec: Value,
         previous: Option<String>,
-        file: Option<String>,
+        file: String,
     },
     Remove {
         name: String,
@@ -76,12 +76,7 @@ fn run(job: Job) -> Done {
             previous,
             file,
         } => {
-            let result = reloaded(rex::save(
-                &name,
-                &spec,
-                previous.as_deref(),
-                file.as_deref(),
-            ));
+            let result = reloaded(rex::save(&name, &spec, previous.as_deref(), &file));
             Done::Saved { name, result }
         }
         Job::Remove { name } => {

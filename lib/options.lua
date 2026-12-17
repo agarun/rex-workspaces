@@ -55,8 +55,7 @@ local function expand(file_entries, folder_entries, home, find)
   local files, folders, folder_list = {}, {}, {}
   local function track_folder(entry)
     if not folders[entry] then
-      folders[entry] = true
-      folder_list[#folder_list + 1] = entry
+      folders[entry], folder_list[#folder_list + 1] = true, entry
     end
   end
   for _, entry in ipairs(file_entries or {}) do

@@ -1539,6 +1539,42 @@ test("stash reads per-process CLAUDE_CONFIG_DIR and preserves it on resume", fun
   )
 end)
 
+test("stash prefers the command Rex would resume a program with", function()
+  local claude = { "claude", "--resume", "r-1", "--model", "opus[1m]", "it's a b" }
+  local records = {
+    b1 = {
+      { command = { "claude", "--resume", "old" }, trusted = true },
+      { command = claude, program_path = "/bin/claude", chosen = true, trusted = true },
+    },
+    b2 = { { command = { "vim" }, chosen = true } },
+    b3 = { { command = { "opencode" }, chosen = true, trusted = true } },
+  }
+  local running = { b1 = "claude --model opus[1m] it's a b", b2 = "vim notes", b3 = "opencode" }
+  local api = {
+    process = function(_, b)
+      return {
+        foreground = { pid = b, name = "x" },
+        child = { pid = 9, name = "zsh" },
+        ancestors = { { pid = 9, name = "zsh" } },
+      }
+    end,
+    args = function(pid)
+      return running[pid]
+    end,
+    read = function() end,
+    resume_records = function(_, b)
+      return { records = records[b] }
+    end,
+  }
+  eq(
+    stash.resume_pane(api, "s", "b1", running.b1, "/c", true),
+    "/bin/claude --resume r-1 --model 'opus[1m]' 'it'\\''s a b'"
+  )
+  eq(stash.resume_pane(api, "s", "b1", "make agent", "/c", true), "make agent", "a defined command is kept")
+  eq(stash.resume_pane(api, "s", "b2", running.b2, "/c", true), "vim notes", "a record Rex doesn't trust is ignored")
+  eq(stash.resume_pane(api, "s", "b3", running.b3, "/c", false), "opencode --continue", "no conversation in the record")
+end)
+
 test("capture resumes running agents without quitting them", function()
   local wrote = false
   local api = {

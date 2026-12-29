@@ -82,6 +82,10 @@ function M.new(rex)
     return terminal(sid, block_id, "process")
   end
 
+  function api.resume_records(sid, block_id)
+    return terminal(sid, block_id, "program_resume_records")
+  end
+
   function api.screen(sid, block_id)
     local ok, r = pcall(terminal, sid, block_id, "format", { format = "vt" })
     return ok and r.content or nil

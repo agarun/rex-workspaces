@@ -133,15 +133,35 @@ local function drop_resume(cmd)
   return table.concat(out, " ")
 end
 
+-- The command Rex itself would resume with, if cmd is the running one. ps loses its quotes, Rex doesn't.
+local function recorded(api, sid, block_id, cmd)
+  if platform.windows or not api.resume_records or proc.command(api, sid, block_id) ~= cmd then
+    return nil
+  end
+  local ok, r = pcall(api.resume_records, sid, block_id)
+  for _, rec in ipairs(ok and r.records or {}) do
+    if rec.chosen and rec.trusted then
+      local words = {}
+      for i, arg in ipairs(rec.command) do
+        words[i] = shell_quote(i == 1 and rec.program_path or arg)
+      end
+      local line = table.concat(words, " ")
+      -- An agent the record would start fresh loses its conversation, so look for that instead.
+      return not agent_of(line) and line or nil
+    end
+  end
+end
+
 function M.resume_pane(api, sid, block_id, cmd, claude_dir, may_quit)
   local env_dir = claude_env_dir(api, sid, block_id, cmd)
-  if env_dir or is_claude(cmd) then
+  local resume = recorded(api, sid, block_id, cmd)
+  if not resume and (env_dir or is_claude(cmd)) then
     local id = M.conversation(api, sid, block_id, "claude", env_dir or claude_dir)
     if id and agent_of(cmd) == nil and not cmd:match('^"') then
       cmd = drop_resume(cmd)
     end
   end
-  cmd = M.resume_cmd(cmd, M.conversation(api, sid, block_id, cmd, env_dir or claude_dir, may_quit))
+  cmd = resume or M.resume_cmd(cmd, M.conversation(api, sid, block_id, cmd, env_dir or claude_dir, may_quit))
   if env_dir and env_dir ~= claude_dir and not platform.windows then
     cmd = "CLAUDE_CONFIG_DIR=" .. shell_quote(env_dir) .. " " .. cmd
   end

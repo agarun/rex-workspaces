@@ -15,9 +15,10 @@ sed -e "s#{{ROOT}}#$T/root#g" -e "s#{{FIX}}#$repo/test/fixtures#g" -e "s#{{OUT}}
   "$repo/test/fixtures/workspaces.json" > "$T/workspaces.json"
 cat > "$T/cfg/init.lua" <<EOF
 require("rex-workspaces").setup{ files = { "$T/workspaces.json" } }
+rex.set("resume.trust.tail", { command = { "tail", rex.match.any }, flags = { ["-f"] = "keep" }, detect = true })
 EOF
 
-REX_SERVER=$sock XDG_CACHE_HOME=$T/cache XDG_STATE_HOME=$T/xstate CLAUDE_CONFIG_DIR=$T/claude REX_SESSION= REX_BLOCK= REX_CLIENT= rex server run --listen "$sock" --state-dir "$T/state" --restore=false --config "$T/cfg/init.lua" \
+REX_SERVER=$sock XDG_CACHE_HOME=$T/cache XDG_STATE_HOME=$T/xstate CLAUDE_CONFIG_DIR=$T/claude REX_SESSION= REX_BLOCK= REX_CLIENT= rex server run --listen "$sock" --state-dir "$T/state" --restore=true --config "$T/cfg/init.lua" \
   > "$T/server.log" 2>&1 &
 server_pid=$!
 cleanup() {
@@ -321,6 +322,23 @@ r=$(R do workspace_close name=napper --json)
 eq "close forgets a saved session" "$(jq -r .message <<<"$r")" "Forgot the saved session of napper."
 eq "nothing saved" "$(nap_listed saved)" false
 R do workspace_remove name=napper >/dev/null
+
+echo "save and close uses Rex's resume record"
+: > "$T/root/a [1] b"
+R do workspace_save --args "$(jq -nc --arg root "$T/root" '{name: "rec", spec: {root: $root, tabs: [{name: "log", panes: [{}]}]}}')" >/dev/null
+R do workspace_start name=rec select=false >/dev/null
+rec_block() { view rec | jq -r '.windows[0].layers[0].blocks[0].block_id'; }
+rec() { R block call -b "$(rec_block)" program_resume_records | jq -c '.records[0].command'; }
+rec_wait() { for _ in $(seq 40); do [[ $(rec) == '["tail","-f","a [1] b"]' ]] && break; sleep 0.25; done; }
+R send -b "$(rec_block)" $'tail -f \'a [1] b\'\n' >/dev/null
+rec_wait
+R do workspace_save_close name=rec >/dev/null
+has "saved as Rex would run it" "$(jq -r '.spec.tabs[0].panes[0].cmd' "$T/xstate/rex-workspaces/stashed/rec.json")" "/tail -f 'a \[1\] b'$"
+R do workspace_open name=rec >/dev/null
+rec_wait
+eq "program is back with the same arguments" "$(rec)" '["tail","-f","a [1] b"]'
+R do workspace_close name=rec >/dev/null
+R do workspace_remove name=rec >/dev/null
 
 echo "servers in a tab"
 R do workspace_start name=beta --json >/dev/null

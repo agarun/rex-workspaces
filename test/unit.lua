@@ -1547,9 +1547,9 @@ test("stash prefers the command Rex would resume a program with", function()
       { command = claude, program_path = "/bin/claude", chosen = true, trusted = true },
     },
     b2 = { { command = { "vim" }, chosen = true } },
-    b3 = { { command = { "opencode" }, chosen = true, trusted = true } },
+    b3 = { { command = { "opencode", "--model=x[1]" }, chosen = true, trusted = true } },
   }
-  local running = { b1 = "claude --model opus[1m] it's a b", b2 = "vim notes", b3 = "opencode" }
+  local running = { b1 = "claude --model opus[1m] it's a b", b2 = "vim notes", b3 = "opencode --model=x[1]" }
   local api = {
     process = function(_, b)
       return {
@@ -1572,7 +1572,11 @@ test("stash prefers the command Rex would resume a program with", function()
   )
   eq(stash.resume_pane(api, "s", "b1", "make agent", "/c", true), "make agent", "a defined command is kept")
   eq(stash.resume_pane(api, "s", "b2", running.b2, "/c", true), "vim notes", "a record Rex doesn't trust is ignored")
-  eq(stash.resume_pane(api, "s", "b3", running.b3, "/c", false), "opencode --continue", "no conversation in the record")
+  eq(
+    stash.resume_pane(api, "s", "b3", running.b3, "/c", false),
+    "opencode --continue --model=x[1]",
+    "a record without a conversation is ignored"
+  )
 end)
 
 test("capture resumes running agents without quitting them", function()

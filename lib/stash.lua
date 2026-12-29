@@ -140,14 +140,13 @@ local function recorded(api, sid, block_id, cmd)
   end
   local ok, r = pcall(api.resume_records, sid, block_id)
   for _, rec in ipairs(ok and r.records or {}) do
-    if rec.chosen and rec.trusted then
+    -- An agent the record would start fresh loses its conversation, so look for that instead.
+    if rec.chosen and rec.trusted and not agent_of(table.concat(rec.command, " ")) then
       local words = {}
       for i, arg in ipairs(rec.command) do
         words[i] = shell_quote(i == 1 and rec.program_path or arg)
       end
-      local line = table.concat(words, " ")
-      -- An agent the record would start fresh loses its conversation, so look for that instead.
-      return not agent_of(line) and line or nil
+      return table.concat(words, " ")
     end
   end
 end

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.7
+
+### Fixed
+
+- Session capture pairs repeated pane labels (such as multiple `shell` panes in a tab) one-to-one instead of dropping every stored definition or copying one onto multiple panes, matching exact commands first, preserving unreadable Windows agents and busy panes, and consuming tab and global rename fallbacks at most once (thanks @ericsim001, #11).
+- **Save & Close** and **Save new** use Rex's trusted `program_resume_records` when available so shell quotes (such as `claude --model 'opus[1m]'`) and `CLAUDE_CONFIG_DIR` paths with spaces survive reopening, while verifying the record owner PID, rejecting control characters, and keeping live Claude session IDs and `codex` subcommands intact (thanks @adrialin, #12).
+
 ## 0.3.6
 
 ### Fixed

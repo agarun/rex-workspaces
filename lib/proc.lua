@@ -78,6 +78,24 @@ function M.pid(api, sid, block_id)
   return busy(p, depth) and p.foreground.pid or nil
 end
 
+function M.has_process(api, sid, block_id, owner)
+  if owner == nil or owner.pid == nil then
+    return false
+  end
+  local p, chain, depth = read(api, sid, block_id)
+  if not busy(p, depth) then
+    return false
+  end
+  local limit = depth and (depth - 1) or 1
+  for i = 1, limit do
+    local pr = chain[i]
+    if pr and pr.pid == owner.pid then
+      return true
+    end
+  end
+  return false
+end
+
 function M.interrupt(api, sid, items, timeout)
   local waiting, sent = {}, {}
   for _, it in ipairs(items) do

@@ -12,8 +12,11 @@ local M = {}
 local AGENTS = {
   claude = { continue = "--continue", exact = "--resume %s" },
   codex = { continue = "resume --last", exact = "resume %s", printed = "codex resume ([%w%-]+)" },
-  opencode = { continue = "--continue", exact = "--session %s", printed = "opencode %-s (%S+)" },
+  opencode = { continue = "--continue", exact = "--session %s", printed = "opencode %-s ([%w_%-]+)" },
 }
+
+local CODEX_SUBCOMMANDS =
+  { exec = true, review = true, fork = true, login = true, logout = true, mcp = true, apply = true }
 
 local RESUMING = {
   ["-c"] = true,
@@ -31,35 +34,65 @@ local function program_name(program)
   return name and name:lower():gsub("%.exe$", ""):gsub("%.cmd$", "")
 end
 
-local function agent_of(cmd)
+local function split_cmd(cmd)
   cmd = cmd or ""
   local program, rest = cmd:match('^("[^"]+")(.*)$')
   if program == nil then
     program, rest = cmd:match("^(%S+)(.*)$")
   end
-  local name = program and program_name(program)
+  if program == nil then
+    return {}
+  end
+  local words = { program }
+  for w in rest:gmatch("%S+") do
+    words[#words + 1] = w
+  end
+  return words
+end
+
+local function agent_state(argv)
+  local name = argv[1] and program_name(argv[1])
   if AGENTS[name] == nil then
     return nil
   end
-  local first = rest:match("^%s+(%S+)")
-  if first and not first:match("^%-") then
-    return nil
+  if argv[2] and not argv[2]:match("^%-") then
+    return name, (name == "codex" and argv[2] == "resume") and "resuming" or "subcommand"
   end
-  for word in rest:gmatch("%S+") do
-    if RESUMING[word] then
-      return nil
+  for i = 2, #argv do
+    local w = argv[i]
+    if name == "codex" then
+      if w == "resume" then
+        return name, "resuming"
+      elseif CODEX_SUBCOMMANDS[w] then
+        return name, "subcommand"
+      end
+    elseif RESUMING[w] or w:match("^%-%-resume=") or w:match("^%-%-session=") then
+      return name, "resuming"
     end
   end
-  return name, program, rest
+  return name, "fresh"
+end
+
+local function insert_resume(argv, name, id)
+  local out = { argv[1] }
+  local how = id and AGENTS[name].exact:format(id) or AGENTS[name].continue
+  for word in how:gmatch("%S+") do
+    out[#out + 1] = word
+  end
+  for i = 2, #argv do
+    out[#out + 1] = argv[i]
+  end
+  return out
 end
 
 function M.resume_cmd(cmd, id)
-  local name, program, rest = agent_of(cmd)
-  if name == nil then
+  local argv = split_cmd(cmd)
+  local name, kind = agent_state(argv)
+  if kind ~= "fresh" then
     return cmd
   end
   local how = id and AGENTS[name].exact:format(id) or AGENTS[name].continue
-  return program .. " " .. how .. rest
+  return argv[1] .. " " .. how .. cmd:sub(#argv[1] + 1)
 end
 
 local function quit(api, sid, block_id)
@@ -91,76 +124,120 @@ local function shell_quote(s)
   return "'" .. s:gsub("'", "'\\''") .. "'"
 end
 
-local function is_claude(cmd)
-  cmd = cmd or ""
-  local program = cmd:match('^("[^"]+")') or cmd:match("^(%S+)")
-  return program and program_name(program) == "claude"
-end
-
-local function claude_env_dir(api, sid, block_id, cmd)
-  if not (api.env and is_claude(cmd)) then
+local function claude_env_dir(api, sid, block_id, pid)
+  if not api.env then
     return nil
   end
-  local pid = proc.pid(api, sid, block_id)
+  pid = pid or proc.pid(api, sid, block_id)
   return pid and api.env(pid, "CLAUDE_CONFIG_DIR") or nil
 end
 
+local function claude_session(api, sid, block_id, claude_dir, pid)
+  pid = pid or proc.pid(api, sid, block_id)
+  local doc = pid and api.read(claude_dir .. "/sessions/" .. pid .. ".json")
+  return doc and doc:match('"sessionId"%s*:%s*"([%w%-]+)"')
+end
+
 function M.conversation(api, sid, block_id, cmd, claude_dir, may_quit)
-  local name = agent_of(cmd)
+  local name, kind = agent_state(split_cmd(cmd))
+  if kind ~= "fresh" then
+    return nil
+  end
   if name == "claude" then
-    local pid = proc.pid(api, sid, block_id)
-    local doc = pid and api.read(claude_dir .. "/sessions/" .. pid .. ".json")
-    return doc and doc:match('"sessionId"%s*:%s*"([%w%-]+)"')
-  elseif name and may_quit then
+    return claude_session(api, sid, block_id, claude_dir)
+  elseif may_quit then
     quit(api, sid, block_id)
     return last_match(api.text(sid, block_id), AGENTS[name].printed)
   end
   return nil
 end
 
-local function drop_resume(cmd)
-  local out = {}
-  local skip = false
-  for word in cmd:gmatch("%S+") do
-    if skip then
+local function drop_resume(words)
+  local out, skip = {}, false
+  for _, w in ipairs(words) do
+    if skip and not w:match("^%-") then
       skip = false
-    elseif word == "--resume" or word == "-r" then
-      skip = true
-    elseif word ~= "--continue" and word ~= "-c" then
-      out[#out + 1] = word
+    else
+      skip = (w == "--resume" or w == "-r")
+      if not skip and w ~= "--continue" and w ~= "-c" and not w:match("^%-%-resume=") then
+        out[#out + 1] = w
+      end
     end
   end
-  return table.concat(out, " ")
+  return out
 end
 
--- The command Rex itself would resume with, if cmd is the running one. ps loses its quotes, Rex doesn't.
-local function recorded(api, sid, block_id, cmd)
-  if platform.windows or not api.resume_records or proc.command(api, sid, block_id) ~= cmd then
+local function valid_argv(argv)
+  if type(argv) ~= "table" or #argv == 0 then
+    return false
+  end
+  for _, arg in ipairs(argv) do
+    if type(arg) ~= "string" or arg:find("%c") then
+      return false
+    end
+  end
+  return true
+end
+
+local function record_claude_dir(rec)
+  for _, entry in ipairs(type(rec.env) == "table" and rec.env or {}) do
+    if type(entry) == "string" and not entry:find("%c") then
+      local val = entry:match("^CLAUDE_CONFIG_DIR=(.+)$")
+      if val then
+        return val
+      end
+    end
+  end
+  return nil
+end
+
+-- The trusted record Rex itself would resume with, if cmd is the running one.
+local function select_record(api, sid, block_id, cmd)
+  if platform.windows or cmd == nil or not api.resume_records or proc.command(api, sid, block_id) ~= cmd then
     return nil
   end
   local ok, r = pcall(api.resume_records, sid, block_id)
-  for _, rec in ipairs(ok and r.records or {}) do
-    -- An agent the record would start fresh loses its conversation, so look for that instead.
-    if rec.chosen and rec.trusted and not agent_of(table.concat(rec.command, " ")) then
-      local words = {}
-      for i, arg in ipairs(rec.command) do
-        words[i] = shell_quote(i == 1 and rec.program_path or arg)
-      end
-      return table.concat(words, " ")
+  for _, rec in ipairs(ok and r and r.records or {}) do
+    if rec.chosen and rec.trusted and valid_argv(rec.command) and proc.has_process(api, sid, block_id, rec.owner) then
+      return rec
     end
   end
+  return nil
 end
 
 function M.resume_pane(api, sid, block_id, cmd, claude_dir, may_quit)
-  local env_dir = claude_env_dir(api, sid, block_id, cmd)
-  local resume = recorded(api, sid, block_id, cmd)
-  if not resume and (env_dir or is_claude(cmd)) then
-    local id = M.conversation(api, sid, block_id, "claude", env_dir or claude_dir)
-    if id and agent_of(cmd) == nil and not cmd:match('^"') then
-      cmd = drop_resume(cmd)
+  local rec = select_record(api, sid, block_id, cmd)
+  local argv = rec and rec.command or split_cmd(cmd)
+  local name, kind = agent_state(argv)
+  local owner_pid = rec and rec.owner and rec.owner.pid or nil
+  local env_dir = (rec and record_claude_dir(rec))
+    or (name == "claude" and claude_env_dir(api, sid, block_id, owner_pid))
+    or nil
+  local cfg_dir = env_dir or claude_dir
+  if rec then
+    if name == "claude" and kind ~= "subcommand" then
+      local id = claude_session(api, sid, block_id, cfg_dir, owner_pid)
+      if kind == "fresh" or id then
+        argv = insert_resume(drop_resume(argv), name, id)
+      end
+    elseif kind == "fresh" then
+      argv = insert_resume(argv, name, M.conversation(api, sid, block_id, name, cfg_dir, may_quit))
     end
+    local words = {}
+    for i, arg in ipairs(argv) do
+      words[i] = shell_quote(arg)
+    end
+    cmd = table.concat(words, " ")
+  elseif name == "claude" and kind ~= "subcommand" then
+    local id = claude_session(api, sid, block_id, cfg_dir)
+    if kind == "fresh" then
+      cmd = M.resume_cmd(cmd, id)
+    elseif id then
+      cmd = table.concat(insert_resume(drop_resume(argv), name, id), " ")
+    end
+  elseif kind == "fresh" then
+    cmd = M.resume_cmd(cmd, M.conversation(api, sid, block_id, name, cfg_dir, may_quit))
   end
-  cmd = resume or M.resume_cmd(cmd, M.conversation(api, sid, block_id, cmd, env_dir or claude_dir, may_quit))
   if env_dir and env_dir ~= claude_dir and not platform.windows then
     cmd = "CLAUDE_CONFIG_DIR=" .. shell_quote(env_dir) .. " " .. cmd
   end

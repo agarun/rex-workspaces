@@ -329,9 +329,9 @@ and runs the `before_start` and `after_start` hooks:
   and run as `codex resume <id>` or `opencode --session <id>` from the resume command they
   print. If no id is found, they continue the last conversation in that folder:
   `claude --continue`, `codex resume --last` or `opencode --continue`.
-- When Rex would [resume](https://www.superlogical.com/rex/docs/features/session-restore) the running
-  program itself after a restart, its command is saved instead, and the agent isn't quit first.
-  **Save new** uses that command too. Windows doesn't.
+- When Rex has a trusted [resume record](https://www.superlogical.com/rex/docs/features/session-restore)
+  for the running program, its quoted arguments are saved instead; if the record already carries
+  the conversation id, the agent isn't quit first. **Save new** uses it too. Windows doesn't.
 - Program state that is not on disk, such as unsaved buffers, is lost.
 
 What was saved is used once. After that **Open** starts from the definition again. To make the

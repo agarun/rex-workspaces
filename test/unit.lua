@@ -1372,7 +1372,7 @@ test("capture keeps stored pane defs scoped to their tab and recovers agents wit
   )
 end)
 
-test("capture pairs repeated labels in order only when nothing runs readably", function()
+test("capture pairs repeated pane labels one-to-one without losing commands", function()
   local function chain(ids)
     local node = leaf(ids[1])
     for i = 2, #ids do
@@ -1381,9 +1381,9 @@ test("capture pairs repeated labels in order only when nothing runs readably", f
     return node
   end
 
-  local function cap(labels, stored, foreground)
+  local function cap(pane_labels, stored, foreground, args, live)
     local blocks, ids = {}, {}
-    for i, label in ipairs(labels) do
+    for i, label in ipairs(pane_labels) do
       blocks[i] = { block_id = "b" .. i, label = label }
       ids[i] = "b" .. i
     end
@@ -1397,43 +1397,109 @@ test("capture pairs repeated labels in order only when nothing runs readably", f
     api.pwd = function()
       return "/r"
     end
-    api.args = function()
-      return nil
+    api.args = function(pid)
+      return args and args[pid] or nil
     end
     api.process = function(_, b)
-      return { foreground = { name = foreground and foreground[b] or "pwsh.exe", pid = 2 } }
+      return { foreground = { name = foreground and foreground[b] or "pwsh.exe", pid = b } }
     end
     local ws = ws_of({ root = "/r", tabs = { { name = "main", panes = stored } } })
-    return capture.session(api, "s1", { home = HOME, root = "/r", ws = ws }).spec.tabs[1].panes
+    return capture.session(api, "s1", { home = HOME, root = "/r", ws = ws, live = live })
   end
 
-  local panes = cap({ "shell", "shell" }, {
+  local d = cap({ "shell", "shell" }, {
     { label = "shell", cmd = "first", stop = "leave" },
     { label = "shell", cmd = "second" },
   })
-  eq(panes[1].cmd, "first", "first unreadable pane")
-  eq(panes[2].cmd, "second", "second unreadable pane")
+  local panes = d.spec.tabs[1].panes
+  eq(panes[1].cmd, "first", "first idle pane")
+  eq(panes[2].cmd, "second", "second idle pane")
   eq(panes[1].stop, "leave")
   eq(panes[2].stop, nil)
 
-  panes = cap({ "shell", "shell" }, { { label = "shell", cmd = "only" } })
+  panes = cap({ "shell", "shell" }, { { label = "shell", cmd = "only" } }).spec.tabs[1].panes
   eq(panes[1].cmd, "only")
   eq(panes[2].cmd, nil, "a stored def is used once")
+
+  panes = cap({ "shell", "shell" }, { { label = "shell", cmd = "only" } }, { b2 = "node.exe" }).spec.tabs[1].panes
+  eq(panes[1].cmd, nil, "idle pane does not steal a def from a busy unreadable sibling")
+  eq(panes[2].cmd, "only", "busy unreadable pane claims the stored def")
 
   panes = cap({ "shell", "shell" }, {
     { label = "shell", cmd = "first" },
     { label = "shell", cmd = "second" },
-  }, { b2 = "opencode" })
+  }, { b2 = "opencode" }).spec.tabs[1].panes
   eq(panes[1].cmd, nil, "a readable sibling does not give an idle pane a def")
   eq(panes[2].cmd, "opencode", "readable commands win over stored defs")
+
+  panes = cap({ "shell", "shell" }, {
+    { label = "shell", cmd = "claude --model opus", stop = "leave" },
+    { label = "shell", cmd = "pnpm dev" },
+  }, { b1 = "claude.exe", b2 = "opencode.exe" }).spec.tabs[1].panes
+  eq(panes[1].cmd, "claude --model opus", "matching agent keeps stored flags when sibling is another agent")
+  eq(panes[1].stop, "leave")
+  eq(panes[2].cmd, "opencode")
+
+  d = cap({ "shell", "shell", "shell" }, {
+    { label = "shell", cmd = "pnpm dev", stop = "leave" },
+    { label = "shell", cmd = "opencode" },
+  }, { b1 = "node.exe", b2 = "opencode", b3 = "python.exe" }, { b2 = "opencode" })
+  panes = d.spec.tabs[1].panes
+  eq(panes[1].cmd, "pnpm dev", "unreadable busy pane keeps its def alongside a readable sibling")
+  eq(panes[1].stop, "leave")
+  eq(panes[2].cmd, "opencode")
+  eq(panes[3].cmd, nil, "extra unreadable busy pane has no def left")
+  assert(
+    d.notes[#d.notes]:find("1 pane runs a command that could not be read", 1, true),
+    "unreadable note counts only busy panes without a command"
+  )
+
+  panes = cap({ "shell" }, {
+    { label = "shell", cmd = "python api.py", stop = "close" },
+    { label = "shell", cmd = "python worker.py", stop = "leave" },
+  }, { b1 = "python" }, { b1 = "python worker.py" }).spec.tabs[1].panes
+  eq(panes[1].cmd, "python worker.py", "closing one pane does not replace the survivor with another same-program def")
+  eq(panes[1].stop, "leave")
+
+  panes = cap({ "shell", "shell" }, {
+    { label = "shell", cmd = "claude" },
+    { label = "shell", cmd = "pnpm dev" },
+  }, { b1 = "claude" }, { b1 = "claude" }).spec.tabs[1].panes
+  eq(panes[1].cmd, "claude")
+  eq(panes[2].cmd, "pnpm dev", "stopped pane keeps its def when running sibling matches its stored command")
+
+  panes = cap({ "shell", "shell" }, {
+    { label = "shell", cmd = "CLAUDE_CONFIG_DIR='/my claude' '/Users/My Name/bin/claude' --model 'opus[1m]'" },
+    { label = "shell", cmd = "pnpm dev" },
+  }, { b1 = "claude" }, { b1 = "/Users/My Name/bin/claude --model opus[1m]" }).spec.tabs[1].panes
+  eq(
+    panes[1].cmd,
+    "CLAUDE_CONFIG_DIR='/my claude' '/Users/My Name/bin/claude' --model 'opus[1m]'",
+    "quoted env prefix and quoted command path match ps output on recapture"
+  )
+  eq(panes[2].cmd, "pnpm dev")
+
+  panes = cap({ "shell", "shell" }, {
+    { label = "shell", cmd = "node -e 'f(\"x\")'", stop = "leave" },
+    { label = "shell", cmd = "pnpm dev" },
+  }, { b1 = "node" }, { b1 = 'node -e f("x")' }).spec.tabs[1].panes
+  eq(panes[1].cmd, "node -e 'f(\"x\")'", "quotes inside live args still match stored def")
+  eq(panes[1].stop, "leave")
+  eq(panes[2].cmd, "pnpm dev", "idle sibling keeps its def when quoted sibling matches")
 end)
 
-test("capture uses a global pane def once across renamed tabs", function()
+test("capture uses a global pane def once across renamed, split or duplicate tabs", function()
   local windows = {
     {
       window_id = "w1",
       label = "a",
-      layers = { { kind = "tiled", blocks = { { block_id = "b1", label = "shell" } }, layout = leaf("b1") } },
+      layers = {
+        {
+          kind = "tiled",
+          blocks = { { block_id = "b1", label = "shell" }, { block_id = "b1b", label = "shell" } },
+          layout = split("horizontal", leaf("b1"), leaf("b1b")),
+        },
+      },
     },
     {
       window_id = "w2",
@@ -1456,8 +1522,51 @@ test("capture uses a global pane def once across renamed tabs", function()
   end
   local ws = ws_of({ root = "/r", tabs = { { name = "old", panes = { { label = "shell", cmd = "kept" } } } } })
   local d = capture.session(api, "s1", { home = HOME, root = "/r", ws = ws })
-  eq(d.spec.tabs[1].panes[1].cmd, "kept", "first renamed tab takes the def")
-  eq(d.spec.tabs[2].panes[1].cmd, nil, "the same def is not reused")
+  eq(d.spec.tabs[1].panes[1].cmd, "kept", "renamed and split tab keeps the def on its first pane")
+  eq(d.spec.tabs[1].panes[2].cmd, nil, "split sibling does not duplicate the def")
+  eq(d.spec.tabs[2].panes[1].cmd, nil, "the same def is not reused in another renamed tab")
+
+  local dup_windows = {
+    {
+      window_id = "w1",
+      label = "main",
+      layers = { { kind = "tiled", blocks = { { block_id = "b1", label = "shell" } }, layout = leaf("b1") } },
+    },
+    {
+      window_id = "w2",
+      label = "main",
+      layers = { { kind = "tiled", blocks = { { block_id = "b2", label = "shell" } }, layout = leaf("b2") } },
+    },
+    {
+      window_id = "w3",
+      label = "logs",
+      layers = { { kind = "tiled", blocks = { { block_id = "b3", label = "shell" } }, layout = leaf("b3") } },
+    },
+  }
+  local api_dup = fake({ windows = dup_windows })
+  api_dup.view = function()
+    return { label = "app", active_window_id = "w1", windows = dup_windows }
+  end
+  api_dup.pwd = function()
+    return "/r"
+  end
+  api_dup.args = function()
+    return nil
+  end
+  api_dup.process = function()
+    return { foreground = { name = "pwsh.exe", pid = 2 } }
+  end
+  local ws_multi = ws_of({
+    root = "/r",
+    tabs = {
+      { name = "main", panes = { { label = "shell", cmd = "pytest" } } },
+      { name = "logs", panes = { { label = "shell", cmd = "tail -f app.log" } } },
+    },
+  })
+  local dup = capture.session(api_dup, "s1", { home = HOME, root = "/r", ws = ws_multi })
+  eq(dup.spec.tabs[1].panes[1].cmd, "pytest", "first duplicate tab keeps its stored def even when label is shared")
+  eq(dup.spec.tabs[2].panes[1].cmd, nil, "second duplicate tab does not copy the def")
+  eq(dup.spec.tabs[3].panes[1].cmd, "tail -f app.log", "other tabs keep their own defs")
 end)
 
 test("pause walks each pane's tree, parents first, own processes only", function()

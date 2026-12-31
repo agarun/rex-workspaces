@@ -170,25 +170,68 @@ end
 
 local AGENT_PROGRAMS = { claude = true, codex = true, opencode = true }
 
-local function cmd_program(cmd)
+local function strip_env(cmd)
   if type(cmd) ~= "string" then
     return nil
   end
   local rest = cmd:match("^%s*(.-)%s*$")
   while true do
-    local next_rest = rest:match("^[%a_][%w_]*=%S+%s+(.+)$")
+    local next_rest = rest:match("^[%a_][%w_]*='[^']*'%s+(.+)$")
+      or rest:match('^[%a_][%w_]*="[^"]*"%s+(.+)$')
+      or rest:match("^[%a_][%w_]*=%S+%s+(.+)$")
     if next_rest == nil then
       break
     end
     rest = next_rest
   end
-  local first = rest:match('^"([^"]+)"') or rest:match("^(%S+)")
+  return rest
+end
+
+local function cmd_program(cmd)
+  local rest = strip_env(cmd)
+  if rest == nil then
+    return nil
+  end
+  local first = rest:match("^'([^']+)'") or rest:match('^"([^"]+)"') or rest:match("^(%S+)")
   local base = first and path.basename(path.normalize(first))
   return base and base:lower():gsub("%.exe$", ""):gsub("%.cmd$", "") or nil
 end
 
+local function norm_cmd(cmd)
+  local rest = strip_env(cmd)
+  return rest and rest:gsub("[\"'\\]", "") or nil
+end
+
+local function find_def(ds, used, i, match, unique_only)
+  if ds[i] and not used[i] and (not match or match(ds[i])) then
+    return i
+  end
+  local hit
+  for j, d in ipairs(ds) do
+    if not used[j] and (not match or match(d)) then
+      if not unique_only then
+        return j
+      end
+      if hit then
+        return nil
+      end
+      hit = j
+    end
+  end
+  return hit
+end
+
+local function group_by_label(list)
+  local by = {}
+  for _, x in ipairs(list or {}) do
+    by[x.label] = by[x.label] or {}
+    by[x.label][#by[x.label] + 1] = x
+  end
+  return by
+end
+
 local function known_panes(ws)
-  local by_tab = {}
+  local by_tab, shared_tab = {}, {}
   local global, shared_global = {}, {}
   if ws then
     for _, t in ipairs(ws.tabs) do
@@ -200,12 +243,15 @@ local function known_panes(ws)
         end
         global[p.label] = p
       end)
-      if by_tab[t.name] == nil then
-        by_tab[t.name] = list
+      if by_tab[t.name] then
+        shared_tab[t.name] = true
       else
-        by_tab[t.name] = false
+        by_tab[t.name] = list
       end
     end
+  end
+  for name in pairs(shared_tab) do
+    by_tab[name] = nil
   end
   for label in pairs(shared_global) do
     global[label] = nil
@@ -271,65 +317,103 @@ function M.session(api, sid, opts)
     return api.pwd(sid, block_id) or proc.cwd(api, sid, block_id)
   end
 
-  local leaves, global_used = {}, {}
+  local leaves = {}
 
-  -- Give each stored pane def to at most one live pane. A label that appears
-  -- once on each side pairs directly. When a label repeats, pair in order only
-  -- if nothing in that group runs a readable command; otherwise trust what
-  -- runs now, so a def is never copied onto several panes.
-  local function assign(defs, use_global)
-    local stored, live = {}, {}
-    for _, d in ipairs(defs or {}) do
-      stored[d.label] = stored[d.label] or {}
-      table.insert(stored[d.label], d)
-    end
-    for _, p in ipairs(leaves) do
-      live[p.label] = live[p.label] or {}
-      table.insert(live[p.label], p)
-    end
-    for label, ps in pairs(live) do
-      local ds = stored[label] or {}
-      local gdef
-      if #ds == 0 and use_global and not claimed[label] and not global_used[label] and #ps == 1 then
-        gdef = known_global[label]
+  -- Give each stored pane def to at most one live pane. Exact command matches
+  -- pair first, then unreadable agents by same-position or unique program, then
+  -- unreadable busy panes, and idle panes when live commands haven't diverged.
+  local function pair(ps, ds)
+    if #ds == 0 then
+      for _, p in ipairs(ps) do
+        p.cmd = running(block_of[p])
       end
-      if #ds == 1 and #ps == 1 then
-        local d = ds[1]
-        ps[1].stop = d.stop
-        if opts.live then
-          ps[1].cmd = running(block_of[ps[1]], d.cmd) or d.cmd
-        else
-          ps[1].cmd = d.cmd or running(block_of[ps[1]])
-        end
-      elseif gdef then
-        global_used[label] = true
-        ps[1].stop = gdef.stop
-        if opts.live then
-          ps[1].cmd = running(block_of[ps[1]], gdef.cmd) or gdef.cmd
-        else
-          ps[1].cmd = gdef.cmd or running(block_of[ps[1]])
-        end
-      elseif #ds > 0 then
-        local cmds, readable = {}, false
-        for i = 1, #ps do
-          cmds[i] = running(block_of[ps[i]], ds[i] and ds[i].cmd)
-          readable = readable or cmds[i] ~= nil
-        end
-        if readable then
-          for i = 1, #ps do
-            ps[i].cmd = cmds[i]
+      return
+    end
+    if #ds == 1 and #ps == 1 then
+      local d = ds[1]
+      ps[1].stop = d.stop
+      ps[1].cmd = opts.live and (running(block_of[ps[1]], d.cmd) or d.cmd) or (d.cmd or running(block_of[ps[1]]))
+      return
+    end
+
+    local rest, used, diverged = {}, {}, false
+    local function give(p, j)
+      used[j] = true
+      p.cmd, p.stop = ds[j].cmd, ds[j].stop
+    end
+
+    for i, p in ipairs(ps) do
+      local cmd, busy, prog = proc.command(api, sid, block_of[p])
+      if cmd then
+        local want = norm_cmd(cmd)
+        local hit = find_def(ds, used, i, function(d)
+          return norm_cmd(d.cmd) == want
+        end)
+        if hit then
+          give(p, hit)
+          if opts.live then
+            p.cmd, ran = cmd, ran + 1
           end
         else
-          for i = 1, math.min(#ds, #ps) do
-            ps[i].cmd = ds[i].cmd
-            ps[i].stop = ds[i].stop
-          end
+          p.cmd, ran, diverged = cmd, ran + 1, true
         end
       else
-        for i = 1, #ps do
-          ps[i].cmd = running(block_of[ps[i]])
+        rest[i] = { busy = busy, prog = prog }
+      end
+    end
+
+    for i = 1, #ps do
+      local st = rest[i]
+      if st and st.busy and AGENT_PROGRAMS[st.prog] then
+        local hit = find_def(ds, used, i, function(d)
+          return cmd_program(d.cmd) == st.prog
+        end, true)
+        if hit then
+          give(ps[i], hit)
+        else
+          ps[i].cmd, ran, diverged = st.prog, ran + 1, true
+        end
+        rest[i] = nil
+      end
+    end
+
+    for _, want_busy in ipairs({ true, false }) do
+      if want_busy or not diverged then
+        local need = {}
+        for i, p in ipairs(ps) do
+          if rest[i] and rest[i].busy == want_busy then
+            if ds[i] and not used[i] then
+              give(p, i)
+              if want_busy and p.cmd == nil then
+                unreadable = unreadable + 1
+              end
+            else
+              need[#need + 1] = i
+            end
+          end
+        end
+        for _, i in ipairs(need) do
+          local j = find_def(ds, used, i)
+          if j then
+            give(ps[i], j)
+          end
+          if want_busy and ps[i].cmd == nil then
+            unreadable = unreadable + 1
+          end
         end
       end
+    end
+  end
+
+  local function assign(defs, use_global)
+    local stored, live = group_by_label(defs), group_by_label(leaves)
+    for label, ps in pairs(live) do
+      local ds = stored[label]
+      if ds == nil and use_global and not claimed[label] and known_global[label] then
+        ds = { known_global[label] }
+        known_global[label] = nil
+      end
+      pair(ps, ds or {})
     end
   end
 
@@ -379,6 +463,9 @@ function M.session(api, sid, opts)
     local defs = known[w.label]
     local node = tiled and M.grids(M.tree(tiled.layout, leaf))
     if node then
+      if defs then
+        known[w.label] = false
+      end
       assign(defs, defs == nil)
       tabs[#tabs + 1] = {
         name = w.label,

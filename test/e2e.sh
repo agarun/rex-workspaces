@@ -21,8 +21,8 @@ REX_SERVER=$sock XDG_CACHE_HOME=$T/cache XDG_STATE_HOME=$T/xstate CLAUDE_CONFIG_
   > "$T/server.log" 2>&1 &
 server_pid=$!
 cleanup() {
-  kill "$server_pid" 2>/dev/null
-  wait "$server_pid" 2>/dev/null
+  kill "$server_pid" ${rec_server_pid:+"$rec_server_pid"} 2>/dev/null
+  wait "$server_pid" ${rec_server_pid:+"$rec_server_pid"} 2>/dev/null
   if ((keep)); then echo "kept $T"; else rm -rf "$T"; fi
 }
 trap cleanup EXIT
@@ -321,6 +321,43 @@ r=$(R do workspace_close name=napper --json)
 eq "close forgets a saved session" "$(jq -r .message <<<"$r")" "Forgot the saved session of napper."
 eq "nothing saved" "$(nap_listed saved)" false
 R do workspace_remove name=napper >/dev/null
+
+echo "save and close uses Rex's resume record"
+: > "$T/root/a [1] b"
+mkdir -p "$T/rec-cfg" "$T/rec-state"
+ln -s "$repo" "$T/rec-cfg/rex-workspaces"
+cat > "$T/rec-cfg/init.lua" <<EOF
+require("rex-workspaces").setup{ files = { "$T/workspaces.json" } }
+rex.set("resume.trust.tail", { command = { "tail", rex.match.any }, flags = { ["-f"] = "keep" }, detect = true })
+EOF
+if rex config check "$T/rec-cfg/init.lua" >/dev/null 2>&1; then
+  rec_sock="unix://$T/rec.sock"
+  REX_SERVER=$rec_sock XDG_CACHE_HOME=$T/cache XDG_STATE_HOME=$T/xstate CLAUDE_CONFIG_DIR=$T/claude REX_SESSION= REX_BLOCK= REX_CLIENT= rex server run --listen "$rec_sock" --state-dir "$T/rec-state" --restore=true --config "$T/rec-cfg/init.lua" \
+    > "$T/rec-server.log" 2>&1 &
+  rec_server_pid=$!
+  for _ in $(seq 50); do [[ -S $T/rec.sock ]] && break; sleep 0.1; done
+  RR() { rex -S "$rec_sock" --autostart=false "$@"; }
+  rec_sid() { RR ls --json | jq -r '[(.sessions // [])[] | select(.label == "rec")][0].session_id // empty'; }
+  rec_block() { RR session inspect "$(rec_sid)" --json | jq -r '.windows[0].layers[0].blocks[0].block_id'; }
+  rec() { RR block call -s "$(rec_sid)" -b "$(rec_block)" program_resume_records | jq -c '[.records[] | select(.chosen)][0].command'; }
+  rec_wait() { for _ in $(seq 40); do [[ $(rec) == '["tail","-f","a [1] b"]' ]] && break; sleep 0.25; done; }
+  RR do workspace_save --args "$(jq -nc --arg root "$T/root" '{name: "rec", spec: {root: $root, tabs: [{name: "log", panes: [{}]}]}}')" >/dev/null
+  RR do workspace_start name=rec select=false >/dev/null
+  RR send -s "$(rec_sid)" -b "$(rec_block)" $'tail -f \'a [1] b\'\n' >/dev/null
+  rec_wait
+  RR do workspace_save_close name=rec >/dev/null
+  eq "saved as Rex would run it" "$(jq -r '.spec.tabs[0].panes[0].cmd' "$T/xstate/rex-workspaces/stashed/rec.json")" "tail -f 'a [1] b'"
+  RR do workspace_open name=rec >/dev/null
+  rec_wait
+  eq "program is back with the same arguments" "$(rec)" '["tail","-f","a [1] b"]'
+  RR do workspace_close name=rec >/dev/null
+  RR do workspace_remove name=rec >/dev/null
+  kill "$rec_server_pid" 2>/dev/null
+  wait "$rec_server_pid" 2>/dev/null || true
+  unset rec_server_pid
+else
+  echo "  skip (Rex does not support resume.trust)"
+fi
 
 echo "servers in a tab"
 R do workspace_start name=beta --json >/dev/null

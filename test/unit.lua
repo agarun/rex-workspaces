@@ -1736,6 +1736,158 @@ test("stash reads per-process CLAUDE_CONFIG_DIR and preserves it on resume", fun
   )
 end)
 
+test("stash prefers the command Rex would resume a program with", function()
+  local claude = { "claude", "--resume", "r-1", "--model", "opus[1m]", "it's a b" }
+  local records = {
+    b1 = {
+      { command = { "claude", "--resume", "old" }, trusted = true, owner = { pid = 101, name = "claude" } },
+      {
+        command = claude,
+        program_path = "/opt/homebrew/Cellar/claude/1.0/bin/claude",
+        chosen = true,
+        trusted = true,
+        owner = { pid = 101, name = "claude" },
+      },
+    },
+    b2 = { { command = { "vim" }, chosen = true, owner = { pid = 102, name = "vim" } } },
+    b3 = {
+      {
+        command = { "opencode", "--model=x[1]" },
+        chosen = true,
+        trusted = true,
+        source = "detected",
+        owner = { pid = 103, name = "opencode" },
+      },
+    },
+    b4 = {
+      {
+        command = { "claude", "--resume", "--model", "opus[1m]" },
+        chosen = true,
+        trusted = true,
+        env = { "CLAUDE_CONFIG_DIR=/home/u/my claude", "API_KEY=secret" },
+        owner = { pid = 104, name = "claude" },
+      },
+    },
+    b5 = {
+      {
+        command = { "tail", "-f", "a [1] b" },
+        chosen = true,
+        trusted = true,
+        owner = { pid = 999, name = "tail" },
+      },
+    },
+    b6 = {
+      {
+        command = { "/Users/My Name/bin/claude", "--append-system-prompt", "use -c flag" },
+        chosen = true,
+        trusted = true,
+        owner = { pid = 106, name = "claude" },
+      },
+    },
+    b7 = {
+      {
+        command = { "awk", "-F", "\t", "{print}" },
+        chosen = true,
+        trusted = true,
+        owner = { pid = 107, name = "awk" },
+      },
+    },
+    b8 = {
+      {
+        command = { "codex", "-c", "model=o3", "exec", "fix it" },
+        chosen = true,
+        trusted = true,
+        owner = { pid = 108, name = "codex" },
+      },
+    },
+  }
+  local pids = { b1 = 101, b2 = 102, b3 = 103, b4 = 104, b5 = 105, b6 = 106, b7 = 107, b8 = 108 }
+  local names = {
+    b1 = "claude",
+    b2 = "vim",
+    b3 = "opencode",
+    b4 = "claude",
+    b5 = "sleep",
+    b6 = "claude",
+    b7 = "awk",
+    b8 = "codex",
+  }
+  local running = {
+    [101] = "claude --model opus[1m] it's a b",
+    [102] = "vim notes",
+    [103] = "opencode --model=x[1]",
+    [104] = "claude --resume --model opus[1m]",
+    [105] = "sleep 30",
+    [106] = "/Users/My Name/bin/claude --append-system-prompt use -c flag",
+    [107] = "awk -F \t {print}",
+    [108] = "codex -c model=o3 exec fix it",
+  }
+  local wrote = false
+  local api = {
+    process = function(_, b)
+      return {
+        foreground = { pid = pids[b], name = names[b] },
+        child = { pid = 9, name = "zsh" },
+        ancestors = { { pid = 9, name = "zsh" } },
+      }
+    end,
+    args = function(pid)
+      return running[pid]
+    end,
+    env = function(pid, name)
+      if pid == 104 and name == "CLAUDE_CONFIG_DIR" then
+        return "/home/u/my"
+      end
+      return nil
+    end,
+    read = function(f)
+      if f == "/home/u/my claude/sessions/104.json" then
+        return '{"sessionId":"live-2"}'
+      end
+      if f == "/c/sessions/106.json" then
+        return '{"sessionId":"sp-6"}'
+      end
+      return nil
+    end,
+    write = function()
+      wrote = true
+    end,
+    resume_records = function(_, b)
+      return { records = records[b] }
+    end,
+  }
+  eq(
+    stash.resume_pane(api, "s", "b1", running[101], "/c", true),
+    "claude --resume r-1 --model 'opus[1m]' 'it'\\''s a b'",
+    "keeps argv[1] instead of resolved program_path and preserves quotes"
+  )
+  eq(stash.resume_pane(api, "s", "b1", "make agent", "/c", true), "make agent", "a defined command is kept")
+  eq(stash.resume_pane(api, "s", "b2", running[102], "/c", true), "vim notes", "a record Rex doesn't trust is ignored")
+  eq(
+    stash.resume_pane(api, "s", "b3", running[103], "/c", false),
+    "opencode --continue '--model=x[1]'",
+    "a fresh agent record keeps quotes and continues the conversation"
+  )
+  eq(
+    stash.resume_pane(api, "s", "b4", running[104], "/c", false),
+    "CLAUDE_CONFIG_DIR='/home/u/my claude' claude --resume live-2 --model 'opus[1m]'",
+    "bare --resume and record without source use live session and CLAUDE_CONFIG_DIR only"
+  )
+  eq(stash.resume_pane(api, "s", "b5", running[105], "/c", true), "sleep 30", "stale record for another pid is ignored")
+  eq(
+    stash.resume_pane(api, "s", "b6", running[106], "/c", false),
+    "'/Users/My Name/bin/claude' --resume sp-6 --append-system-prompt 'use -c flag'",
+    "spaces in program path and -c inside prompt arg still resume"
+  )
+  eq(stash.resume_pane(api, "s", "b7", running[107], "/c", true), running[107], "control chars like tab are rejected")
+  eq(
+    stash.resume_pane(api, "s", "b8", running[108], "/c", true),
+    "codex -c 'model=o3' exec 'fix it'",
+    "codex subcommand after flags is not treated as a fresh chat"
+  )
+  eq(wrote, false, "codex exec was not interrupted")
+end)
+
 test("capture resumes running agents without quitting them", function()
   local wrote = false
   local api = {

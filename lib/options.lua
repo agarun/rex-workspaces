@@ -104,6 +104,7 @@ function M.resolve(opts, module_dir, home, find, state_home)
     ui = {
       bin = ui.bin and path.expand(ui.bin, home) or nil,
       bounds = ui.bounds,
+      block = ui.block == true,
     },
   }
   return settings, unknown(opts)

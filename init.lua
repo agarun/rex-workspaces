@@ -1,4 +1,5 @@
 local actions = require("rex-workspaces.lib.actions")
+local block = require("rex-workspaces.lib.block")
 local keys = require("rex-workspaces.lib.keys")
 local options = require("rex-workspaces.lib.options")
 local path = require("rex-workspaces.lib.path")
@@ -58,8 +59,10 @@ function M.setup(opts)
   end
 
   local api = rex_api.new(rex)
-  local registry = actions.new(rex, api, ui.new(api, rex.layout, settings), settings)
+  local ui_mod = ui.new(api, rex.layout, settings, block.available(rex))
+  local registry = actions.new(rex, api, ui_mod, settings)
   registry.register()
+  block.register(rex, api, registry, ui_mod, settings)
 
   local cfg, errs = registry.load()
   for _, e in ipairs(errs) do

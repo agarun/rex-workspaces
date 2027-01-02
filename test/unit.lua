@@ -11,6 +11,7 @@ table.insert(package.loaders, 2, function(name)
   return chunk
 end)
 
+local block_ui = require("rex-workspaces.lib.block")
 local capture = require("rex-workspaces.lib.capture")
 local config = require("rex-workspaces.lib.config")
 local detect = require("rex-workspaces.lib.detect")
@@ -2160,6 +2161,204 @@ test("saving a new workspace to a custom file creates its folder and resolves re
   local ok_dup, err_dup = pcall(store.save, files, "api", { root = "/r" }, nil, "team/api")
   eq(ok_dup, false)
   assert(err_dup:find("already exists", 1, true))
+end)
+
+test("rex block helpers filter, sort, summarize status, and gate verbs", function()
+  eq(block_ui.available(nil), false)
+  eq(block_ui.available({}), false)
+  eq(block_ui.available({ block_type = function() end, tui = {} }), true)
+
+  eq(block_ui.matches("my-project", ""), true)
+  eq(block_ui.matches("my-project", "mpj"), true)
+  eq(block_ui.matches("my-project", "M P"), true)
+  eq(block_ui.matches("my-project", "zz"), false)
+
+  local sorted = block_ui.sort({
+    { name = "alpha", running = false },
+    { name = "beta", running = true },
+    { name = "gamma", running = false },
+    { name = "delta", running = true },
+  })
+  eq({ sorted[1].name, sorted[2].name, sorted[3].name, sorted[4].name }, { "beta", "delta", "alpha", "gamma" })
+
+  local d1, t1, tone1 = block_ui.status_label({ running = false })
+  eq({ d1, t1, tone1 }, { "○", "stopped", "faint" })
+  local d2, t2, tone2 = block_ui.status_label({ running = false, saved = true })
+  eq({ d2, t2, tone2 }, { "◌", "saved", "muted" })
+  local d3, t3, tone3 = block_ui.status_label({ running = true, paused = true })
+  eq({ d3, t3, tone3 }, { "●", "paused", "accent" })
+  local d4, t4, tone4 = block_ui.status_label({ running = true, servers = { {}, {} }, servers_up = 1 })
+  eq({ d4, t4, tone4 }, { "●", "1 of 2 running", "warning" })
+  local d5, t5, tone5 = block_ui.status_label({ running = true, servers = { {} }, servers_up = 1 })
+  eq({ d5, t5, tone5 }, { "●", "1 of 1 running", "success" })
+
+  eq(block_ui.available_verbs({ running = false, servers = {} }), { open = true, start = false })
+  eq(block_ui.available_verbs({ running = false, servers = { {} } }), { open = true, start = true })
+  eq(block_ui.available_verbs({ running = false, saved = true }), { open = true, close = true })
+  eq(block_ui.available_verbs({ running = true, paused = true }), { open = true, close = true })
+  eq(
+    block_ui.available_verbs({ running = true, servers = { {}, {} }, servers_up = 1, stops_panes = false }),
+    { open = true, start = true, stop = true, restart = true, save_close = true, close = true }
+  )
+end)
+
+test("rex block renders, handles keys/mouse/menu, and runs actions directly", function()
+  local registered = nil
+  local mock_rex = {
+    block_type = function(def)
+      registered = def
+    end,
+    tui = {
+      style = function()
+        return function(s)
+          return s
+        end
+      end,
+    },
+  }
+  local calls = {}
+  local mock_actions = {
+    list = function()
+      return {
+        home = HOME,
+        errors = {},
+        workspaces = {
+          {
+            name = "web",
+            running = false,
+            servers = { { label = "vite", running = false } },
+            servers_up = 0,
+            spec = { root = HOME .. "/web" },
+          },
+          {
+            name = "api",
+            running = true,
+            session_id = "s-api",
+            servers = { { label = "rails", running = true, worktree = "feat" } },
+            servers_up = 1,
+            spec = { root = HOME .. "/api" },
+          },
+        },
+      }
+    end,
+    run_verb = function(verb, name, _, args)
+      calls[#calls + 1] = { verb = verb, name = name, args = args }
+      return { message = verb .. " " .. name }
+    end,
+    list_rows = function()
+      return 16
+    end,
+  }
+  local mock_ui = {
+    show = function()
+      return false
+    end,
+    edit_file = function() end,
+  }
+
+  eq(block_ui.register(mock_rex, {}, mock_actions, mock_ui, { home = HOME, primary = HOME .. "/w.json" }), true)
+  assert(registered ~= nil)
+  eq(registered.name, block_ui.FLAVOR)
+
+  local closed, redrawn = false, 0
+  local inst = {
+    session_id = "s-api",
+    block_id = "b-ui",
+    redraw = function()
+      redrawn = redrawn + 1
+    end,
+    close = function()
+      closed = true
+    end,
+  }
+  registered.create(inst, { session_id = "s-api", floating = true })
+  eq(inst.state.workspaces[1].name, "api")
+  eq(inst.state.selected, 1)
+
+  local lines, hints_called = {}, false
+  local frame = {
+    width = 60,
+    height = 12,
+    print = function(_, _, y, text)
+      lines[y] = text
+    end,
+    hints = function()
+      hints_called = true
+    end,
+  }
+  registered.draw(inst, frame)
+  eq(hints_called, true)
+  assert(lines[0]:find("Workspaces (2)", 1, true))
+  assert(lines[2]:find("api", 1, true))
+  assert(lines[3]:find("rails [feat]", 1, true))
+  assert(lines[4]:find("web", 1, true))
+
+  registered.on.mouse(inst, { kind = "press", y = 4 })
+  eq(inst.state.selected, 2)
+
+  local menu_items = registered.menu(inst, { y = 2 })
+  eq(inst.state.selected, 1)
+  eq(menu_items[1].method, "open")
+
+  local ok_start = registered.methods.start.when(inst)
+  eq(ok_start, false)
+  local ok_stop = registered.methods.stop.when(inst)
+  eq(ok_stop, true)
+
+  registered.methods.stop.run(inst)
+  eq(calls[1].verb, "stop")
+  eq(calls[1].name, "api")
+
+  registered.methods.filter.run(inst)
+  registered.key(inst, { key = "w" })
+  registered.key(inst, { key = "enter" })
+  eq(inst.state.filter, "w")
+  registered.methods.open.run(inst)
+  eq(calls[2].verb, "open")
+  eq(calls[2].name, "web")
+  eq(closed, true)
+  assert(redrawn > 0)
+end)
+
+test("ui.block option opens native block when available and falls back on 1.0.x", function()
+  local ui_mod = require("rex-workspaces.lib.ui")
+  local opts_off = options.resolve({}, "/home/u/.config/rex/rex-workspaces", HOME)
+  eq(opts_off.ui.block, false)
+  local opts_on = options.resolve({ ui = { block = true } }, "/home/u/.config/rex/rex-workspaces", HOME)
+  eq(opts_on.ui.block, true)
+
+  local opened = {}
+  local mock_api = {
+    view = function()
+      return { windows = {} }
+    end,
+    new_layer = function(sid, _, layout_node, bounds)
+      opened[#opened + 1] = { sid = sid, node = layout_node, bounds = bounds }
+    end,
+    exists = function()
+      return false
+    end,
+    sh = function()
+      return { ok = false }
+    end,
+    calling_app = function()
+      return nil
+    end,
+  }
+  local mock_L = {
+    block = function(def)
+      return def
+    end,
+  }
+
+  local u_avail = ui_mod.new(mock_api, mock_L, opts_on, true)
+  eq(u_avail.show({ session_id = "s1" }, {}, HOME, 10), true)
+  eq(#opened, 1)
+  eq(opened[1].node.flavor, block_ui.FLAVOR)
+  eq(opened[1].node.label, ui_mod.LABEL)
+
+  local u_unavail = ui_mod.new(mock_api, mock_L, opts_on, false)
+  eq(u_unavail.show({ session_id = "s1" }, {}, HOME, 10), false)
 end)
 
 print(string.format("%d passed, %d failed", pass, fail))

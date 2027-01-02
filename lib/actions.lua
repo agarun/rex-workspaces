@@ -1,3 +1,4 @@
+local block = require("rex-workspaces.lib.block")
 local capture = require("rex-workspaces.lib.capture")
 local config = require("rex-workspaces.lib.config")
 local detect = require("rex-workspaces.lib.detect")
@@ -301,6 +302,18 @@ function M.new(rex, api, ui, settings)
     return saved
   end
 
+  self.list = list
+  self.add = add
+  self.capture = save_session
+  self.list_rows = list_rows
+  self.run_verb = function(verb, name, ctx, args)
+    local fn = verbs[verb]
+    if fn == nil then
+      error("unknown workspace action: " .. tostring(verb), 0)
+    end
+    return fn(get(name), ctx, args)
+  end
+
   local function define(def)
     def.category = CATEGORY
     rex.action(def)
@@ -332,6 +345,18 @@ function M.new(rex, api, ui, settings)
         end, list_rows)
       end,
     })
+
+    if block.available(rex) then
+      define({
+        name = "workspace_block",
+        title = "Workspaces: Open Block (Experimental)",
+        description = "Open the experimental Rex 1.1.0-preview Lua block instead of the floating terminal binary.",
+        keywords = "workspace project block tui preview",
+        run = function(ctx)
+          ui.show_block(ctx, focused_dir(ctx), list_rows())
+        end,
+      })
+    end
 
     define({
       name = "workspace_ui_resize",

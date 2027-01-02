@@ -1,3 +1,4 @@
+local block = require("rex-workspaces.lib.block")
 local layout = require("rex-workspaces.lib.layout")
 local platform = require("rex-workspaces.lib.platform")
 
@@ -22,7 +23,7 @@ printf '  curl -fsSL @URL@ | sh\n\nPress Enter to close.'
 read -r _
 ]]):gsub("@URL@", M.INSTALL_URL)
 
-function M.new(api, L, settings)
+function M.new(api, L, settings, block_available)
   local ui = {}
   local found
 
@@ -79,12 +80,39 @@ function M.new(api, L, settings)
   end
 
   function ui.float(ctx, label, command, cwd, at)
-    local block = L.block({
+    local block_node = L.block({
       flavor = layout.SHELL,
       label = label,
       options = { shell = "none", command = command, cwd = cwd },
     })
-    return api.new_layer(ctx.session_id, nil, block, at, true)
+    return api.new_layer(ctx.session_id, nil, block_node, at, true)
+  end
+
+  function ui.float_block(ctx, label, flavor, options, at)
+    local block_node = L.block({
+      flavor = flavor,
+      label = label,
+      options = options or {},
+    })
+    return api.new_layer(ctx.session_id, nil, block_node, at, true)
+  end
+
+  function ui.show_block(ctx, cwd, rows, view)
+    if not block_available or ctx.session_id == nil then
+      return false
+    end
+    view = view or api.view(ctx.session_id)
+    local layer = ui.open_layer(ctx.session_id, view)
+    if layer then
+      api.close_layer(ctx.session_id, layer)
+    end
+    local opts = {
+      session_id = ctx.session_id,
+      cwd = cwd or settings.home,
+      floating = true,
+    }
+    ui.float_block(ctx, M.LABEL, block.FLAVOR, opts, bounds(ctx, rows or 0, view))
+    return true
   end
 
   function ui.open_layer(sid, view)
@@ -101,6 +129,9 @@ function M.new(api, L, settings)
 
   function ui.show(ctx, args, cwd, rows, view)
     local remote = ctx.server ~= nil
+    if (args == nil or #args == 0) and not remote and settings.ui.block and block_available then
+      return ui.show_block(ctx, cwd, rows, view)
+    end
     local bin = remote and "" or ui.bin()
     if bin == nil or ctx.session_id == nil then
       return false
